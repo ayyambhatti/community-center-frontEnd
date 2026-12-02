@@ -21,7 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { useDashboard } from "@/lib/context/DashboardContext";
-import { INITIAL_ATTENDANCE_LOGS, type StaffAttendanceLogEntry } from "@/lib/mock/dashboard";
+import { type StaffAttendanceLogEntry } from "@/lib/mock/dashboard";
 import PageShell from "@/components/common/PageShell";
 import StatusBadge from "@/components/common/StatusBadge";
 import { formatShortDate, getTodayISO } from "@/lib/utils/bookings";
@@ -358,13 +358,10 @@ export default function AttendancePage() {
     systemSettings.centreName,
   ]);
 
-  // Use live backend attendance logs once hydrated (avoid mixing old demo data)
+  // Use live backend attendance logs directly (avoid falling back to demo mock rows)
   const allAttendanceLogs = useMemo<StaffAttendanceLogEntry[]>(() => {
-    if (isHydrated) {
-      return staffAttendanceLogs;
-    }
-    return staffAttendanceLogs.length > 0 ? staffAttendanceLogs : INITIAL_ATTENDANCE_LOGS;
-  }, [isHydrated, staffAttendanceLogs]);
+    return staffAttendanceLogs;
+  }, [staffAttendanceLogs]);
 
   // Active non-Admin staff roster for automatic Absent generation when no punch occurs
   const trackedStaffRoster = useMemo(() => {

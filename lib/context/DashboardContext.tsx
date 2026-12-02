@@ -31,21 +31,8 @@ import {
   DepositRefundRecord,
   ExpenseRecord,
   HallCheckItem,
-  INITIAL_ACTION_ITEMS,
-  INITIAL_APPLICANTS,
-  INITIAL_APPROVALS,
-  INITIAL_ATTENDANCE_LOGS,
-  INITIAL_AUDIT_LOGS,
-  INITIAL_BOOKINGS,
-  INITIAL_DEPOSIT_REFUNDS,
-  INITIAL_EXPENSES,
   INITIAL_HALL_CHECK_ITEMS,
-  INITIAL_MAINTENANCE_TICKETS,
-  INITIAL_NOTIFICATIONS,
-  INITIAL_PAYMENTS,
   INITIAL_ROLE_PERMISSIONS,
-  INITIAL_STAFF_ATTENDANCE,
-  INITIAL_SYSTEM_USERS,
   MaintenanceTicket,
   NotificationRecord,
   PaymentMode,
@@ -232,6 +219,7 @@ interface DashboardContextType {
   removeUser: (targetUserId: string) => void;
   updateSystemSettings: (updates: Partial<SystemSettingsState>) => Promise<boolean>;
   resetSystemSettings: () => Promise<boolean>;
+  resetTestData: () => Promise<{ ok: boolean; error?: string; totalDeleted?: number }>;
   updateRolePermission: (
     roleName: SystemUser["role"],
     moduleName: string,
@@ -357,11 +345,11 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettingsState = {
 
 const notificationsStore = createLocalStore<NotificationRecord[]>(
   "valibhoy_admin_notifications_v1",
-  INITIAL_NOTIFICATIONS
+  []
 );
 const auditLogsStore = createLocalStore<AuditLogEntry[]>(
   "valibhoy_audit_logs_v1",
-  INITIAL_AUDIT_LOGS
+  []
 );
 const myAttendanceStore = createLocalStore<MyAttendanceState>(
   "valibhoy_my_attendance_v1",
@@ -369,7 +357,7 @@ const myAttendanceStore = createLocalStore<MyAttendanceState>(
 );
 const usersStore = createLocalStore<SystemUser[]>(
   "valibhoy_system_users_v1",
-  INITIAL_SYSTEM_USERS
+  []
 );
 const settingsStore = createLocalStore<SystemSettingsState>(
   "valibhoy_system_settings_v1",
@@ -397,26 +385,26 @@ export function DashboardProvider({
   const [liveAlertBanner, setLiveAlertBanner] = useState<NotificationRecord | null>(null);
   const dismissLiveAlert = useCallback(() => setLiveAlertBanner(null), []);
   const seenNotifIdsRef = useRef<Set<string> | null>(null);
-  const [actionItems, setActionItems] = useState<ActionItem[]>(INITIAL_ACTION_ITEMS);
+  const [actionItems, setActionItems] = useState<ActionItem[]>([]);
   const [lastCompleted, setLastCompleted] = useState<CompletedRecord | null>(null);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
-  const [bookings, setBookings] = useState<BookingRecord[]>(INITIAL_BOOKINGS);
-  const [applicants, setApplicants] = useState<ApplicantRecord[]>(INITIAL_APPLICANTS);
-  const [payments, setPayments] = useState<PaymentRecord[]>(INITIAL_PAYMENTS);
-  const [expenses, setExpenses] = useState<ExpenseRecord[]>(INITIAL_EXPENSES);
-  const [refunds, setRefunds] = useState<DepositRefundRecord[]>(INITIAL_DEPOSIT_REFUNDS);
-  const [tickets, setTickets] = useState<MaintenanceTicket[]>(INITIAL_MAINTENANCE_TICKETS);
+  const [bookings, setBookings] = useState<BookingRecord[]>([]);
+  const [applicants, setApplicants] = useState<ApplicantRecord[]>([]);
+  const [payments, setPayments] = useState<PaymentRecord[]>([]);
+  const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
+  const [refunds, setRefunds] = useState<DepositRefundRecord[]>([]);
+  const [tickets, setTickets] = useState<MaintenanceTicket[]>([]);
   const [hallCheckMode, setHallCheckMode] = useState<"Before Event" | "After Event">("After Event");
   const [hallCheckItems, setHallCheckItems] = useState<HallCheckItem[]>(INITIAL_HALL_CHECK_ITEMS);
-  const [staffAttendance, setStaffAttendance] = useState<StaffAttendanceRecord[]>(INITIAL_STAFF_ATTENDANCE);
-  const [staffAttendanceLogs, setStaffAttendanceLogs] = useState<StaffAttendanceLogEntry[]>(INITIAL_ATTENDANCE_LOGS);
+  const [staffAttendance, setStaffAttendance] = useState<StaffAttendanceRecord[]>([]);
+  const [staffAttendanceLogs, setStaffAttendanceLogs] = useState<StaffAttendanceLogEntry[]>([]);
   const myAttendance = useSyncExternalStore(
     myAttendanceStore.subscribe,
     myAttendanceStore.getSnapshot,
     myAttendanceStore.getServerSnapshot
   );
-  const [approvals, setApprovals] = useState<ApprovalItem[]>(INITIAL_APPROVALS);
+  const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
   const notifications = useSyncExternalStore(
     notificationsStore.subscribe,
     notificationsStore.getSnapshot,
@@ -481,7 +469,7 @@ export function DashboardProvider({
       if (Array.isArray(d.hallCheckItems) && d.hallCheckItems.length > 0) {
         setHallCheckItems(d.hallCheckItems);
       }
-      if (Array.isArray(d.staffAttendance) && d.staffAttendance.length > 0) {
+      if (Array.isArray(d.staffAttendance)) {
         setStaffAttendance(d.staffAttendance);
       }
       if (Array.isArray(d.staffAttendanceLogs)) {
@@ -536,7 +524,7 @@ export function DashboardProvider({
       if (Array.isArray(d.rolePermissions) && d.rolePermissions.length > 0) {
         rolePermissionsStore.set(d.rolePermissions);
       }
-      if (role === "admin" && Array.isArray(d.users) && d.users.length > 0) {
+      if (role === "admin" && Array.isArray(d.users)) {
         usersStore.set(d.users);
       }
     } catch {
@@ -1988,6 +1976,54 @@ export function DashboardProvider({
     }
   }, [appendLog]);
 
+  const resetTestData = useCallback(async (): Promise<{
+    ok: boolean;
+    error?: string;
+    totalDeleted?: number;
+  }> => {
+    setWriteError(null);
+    try {
+      const res = await fetch("/api/settings/reset-test-data", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirm: "CLEAR_TEST_DATA" }),
+      });
+      const payload = await res.json().catch(() => null);
+      if (!res.ok) {
+        const message = payload?.message || `Could not clear test data (HTTP ${res.status}).`;
+        setWriteError(message);
+        return { ok: false, error: message };
+      }
+
+      setActionItems([]);
+      setBookings([]);
+      setApplicants([]);
+      setPayments([]);
+      setExpenses([]);
+      setRefunds([]);
+      setTickets([]);
+      setStaffAttendance([]);
+      setStaffAttendanceLogs([]);
+      setApprovals([]);
+      setLastCompleted(null);
+      setLiveAlertBanner(null);
+      seenNotifIdsRef.current = new Set();
+      notificationsStore.set([]);
+      auditLogsStore.set([]);
+      myAttendanceStore.set(INITIAL_MY_ATTENDANCE);
+      await refreshBootstrap();
+
+      return {
+        ok: true,
+        totalDeleted: Number(payload?.totalDeleted ?? 0),
+      };
+    } catch {
+      const message = "Network error clearing test data. Please try again.";
+      setWriteError(message);
+      return { ok: false, error: message };
+    }
+  }, [refreshBootstrap]);
+
   const updateRolePermission = useCallback(
     (
       roleName: SystemUser["role"],
@@ -2109,6 +2145,7 @@ export function DashboardProvider({
         removeUser,
         updateSystemSettings,
         resetSystemSettings,
+        resetTestData,
         updateRolePermission,
       }}
     >
