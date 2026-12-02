@@ -112,6 +112,7 @@ interface DashboardContextType {
     action?: "canView" | "canCreate" | "canEdit" | "canApprove"
   ) => boolean;
   userId: string;
+  userName: string;
   isHydrated: boolean;
   writeError: string | null;
   clearWriteError: () => void;
@@ -246,6 +247,7 @@ interface DashboardProviderProps {
   initialRole?: "manager" | "admin";
   initialSystemRole?: "admin" | "manager" | "accountant" | "staff";
   initialUserId?: string;
+  initialUserName?: string;
 }
 
 function getCurrentTimeLabel() {
@@ -384,12 +386,17 @@ export function DashboardProvider({
   initialRole = "manager",
   initialSystemRole,
   initialUserId = "manager",
+  initialUserName,
 }: DashboardProviderProps) {
   const [role] = useState<"manager" | "admin">(initialRole);
   const [systemRole] = useState<"admin" | "manager" | "accountant" | "staff">(
     initialSystemRole || initialRole
   );
   const [userId] = useState<string>(initialUserId);
+  const [userName, setUserName] = useState<string>(
+    initialUserName?.trim() ||
+      (initialSystemRole === "admin" || initialRole === "admin" ? "Admin" : "Manager")
+  );
   const [isHydrated, setIsHydrated] = useState(false);
   const [writeError, setWriteError] = useState<string | null>(null);
   const clearWriteError = useCallback(() => setWriteError(null), []);
@@ -548,6 +555,12 @@ export function DashboardProvider({
       }
       if (role === "admin" && Array.isArray(d.users)) {
         usersStore.set(d.users);
+        const me = (d.users as SystemUser[]).find(
+          (u) => u.userId.toLowerCase() === userId.toLowerCase()
+        );
+        if (me?.name) {
+          setUserName(me.name);
+        }
       }
       if (role === "admin" && Array.isArray(d.sessions)) {
         setSessions(d.sessions);
@@ -2234,6 +2247,7 @@ export function DashboardProvider({
         systemRole,
         hasPermission,
         userId,
+        userName,
         isHydrated,
         writeError,
         clearWriteError,

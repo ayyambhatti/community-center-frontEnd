@@ -56,7 +56,8 @@ function getClientTodayLabel(): string {
 
 export default function Topbar({ title }: TopbarProps) {
   const pathname = usePathname();
-  const { role, systemRole, hasPermission, actionCount, unreadAlertCount } = useDashboard();
+  const { role, systemRole, userName: profileName, hasPermission, actionCount, unreadAlertCount } =
+    useDashboard();
   const canSearch = hasPermission("Search", "canView");
   const canViewNotifications = hasPermission("Notifications", "canView");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -86,15 +87,7 @@ export default function Topbar({ title }: TopbarProps) {
     }
   }, [displayTitle]);
 
-  const userInitials =
-    systemRole === "admin"
-      ? "AD"
-      : systemRole === "accountant"
-        ? "AC"
-        : systemRole === "staff"
-          ? "ST"
-          : "MG";
-  const userName =
+  const fallbackRoleName =
     systemRole === "admin"
       ? "Admin"
       : systemRole === "accountant"
@@ -102,6 +95,13 @@ export default function Topbar({ title }: TopbarProps) {
         : systemRole === "staff"
           ? "Staff"
           : "Manager";
+  const userName = (profileName || "").trim() || fallbackRoleName;
+  const userInitials = (() => {
+    const parts = userName.split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return "US";
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  })();
   const userRoleTitle =
     systemRole === "admin"
       ? "Trustee / Admin"

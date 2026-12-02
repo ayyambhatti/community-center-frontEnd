@@ -19,14 +19,22 @@ export default async function AppLayout({
     redirect("/login");
   }
 
+  let resolvedName = session.name || session.userId;
+
   if (isBackendConfigured() && session.token) {
     try {
-      const authCheck = await backendFetch<{ code?: string }>("/api/auth/me", {
+      const authCheck = await backendFetch<{
+        code?: string;
+        user?: { name?: string };
+      }>("/api/auth/me", {
         token: session.token,
       });
       if (authCheck.status === 401) {
         const reason = authCheck.data?.code === "SESSION_REVOKED" ? "?reason=session_revoked" : "";
         redirect(`/api/auth/logout${reason}`);
+      }
+      if (authCheck.ok && authCheck.data?.user?.name) {
+        resolvedName = authCheck.data.user.name;
       }
     } catch {
       // Allow client hydration to handle transient backend network hiccups
@@ -42,7 +50,12 @@ export default async function AppLayout({
   const userId = session.userId || systemRole;
 
   return (
-    <DashboardProvider initialRole={role} initialSystemRole={systemRole} initialUserId={userId}>
+    <DashboardProvider
+      initialRole={role}
+      initialSystemRole={systemRole}
+      initialUserId={userId}
+      initialUserName={resolvedName}
+    >
       <div
         style={{ backgroundColor: "#FAF5EB" }}
         className="min-h-screen flex font-sans text-ink antialiased"

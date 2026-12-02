@@ -63,7 +63,8 @@ function getTodayDateSnapshot() {
 
 export default function DashboardPage() {
   const router = useRouter();
-  const { role, hasPermission, actionCount, bookings, expenses, tickets } = useDashboard();
+  const { role, userName: profileName, hasPermission, actionCount, bookings, expenses, tickets } =
+    useDashboard();
   const canCreateBooking = hasPermission("Bookings", "canCreate");
   const [activeTab, setActiveTab] = useState<DashTab>("tabs");
 
@@ -78,7 +79,7 @@ export default function DashboardPage() {
     () => "Today"
   );
 
-  const userName = role === "admin" ? "Admin" : "Manager";
+  const userName = (profileName || "").trim() || (role === "admin" ? "Admin" : "Manager");
   const todayISO = getTodayISO();
   const upcomingCount = bookings.filter(
     (b) =>
