@@ -1346,12 +1346,17 @@ export default function AdminHub({
                       const formatRelTime = (iso: string | null) => {
                         if (!iso) return "Just now";
                         const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+                        if (diffSec < 45) return "Just now";
                         if (diffSec < 60) return `${diffSec}s ago`;
                         const mins = Math.floor(diffSec / 60);
                         if (mins < 60) return `${mins}m ago`;
                         const hrs = Math.floor(mins / 60);
                         if (hrs < 24) return `${hrs}h ago`;
-                        return new Date(iso).toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
+                        return new Date(iso).toLocaleDateString("en-IN", {
+                          timeZone: "Asia/Kolkata",
+                          day: "2-digit",
+                          month: "short",
+                        });
                       };
                       const roleBadgeClass =
                         ROLE_BADGE_STYLES[(sess.role as SystemUser["role"]) || "Staff"] ||
@@ -1434,6 +1439,7 @@ export default function AdminHub({
                                 Signed in{" "}
                                 {sess.createdAt
                                   ? new Date(sess.createdAt).toLocaleTimeString("en-IN", {
+                                      timeZone: "Asia/Kolkata",
                                       hour: "2-digit",
                                       minute: "2-digit",
                                       hour12: true,
