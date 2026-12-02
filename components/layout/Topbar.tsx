@@ -56,13 +56,15 @@ function getClientTodayLabel(): string {
 
 export default function Topbar({ title }: TopbarProps) {
   const pathname = usePathname();
-  const { role, systemRole, actionCount, unreadAlertCount } = useDashboard();
+  const { role, systemRole, hasPermission, actionCount, unreadAlertCount } = useDashboard();
+  const canSearch = hasPermission("Search", "canView");
+  const canViewNotifications = hasPermission("Notifications", "canView");
   const [searchOpen, setSearchOpen] = useState(false);
   const bellCount = role === "admin" ? unreadAlertCount : actionCount;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && canSearch) {
         e.preventDefault();
         setSearchOpen((prev) => !prev);
       } else if (e.key === "Escape") {
@@ -71,7 +73,7 @@ export default function Topbar({ title }: TopbarProps) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [canSearch]);
 
   const matched = ROUTE_TITLES.find((r) => pathname.startsWith(r.prefix));
   const displayTitle = title || matched?.title || "Dashboard";
@@ -150,27 +152,29 @@ export default function Topbar({ title }: TopbarProps) {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setSearchOpen(true)}
-            style={{
-              height: "36px",
-              backgroundColor: "#FFFFFF",
-              border: "1px solid rgba(226, 181, 68, 0.35)",
-              borderRadius: "9px",
-              color: "#475569",
-              fontSize: "12.5px",
-              fontWeight: 600,
-            }}
-            className="interactive-btn flex items-center gap-2 px-2.5 xl:px-3 hover:border-[#E2B544] hover:text-[#0B2A5B] cursor-pointer shadow-2xs"
-            aria-label="Global Search (Ctrl+K)"
-          >
-            <Search className="w-3.5 h-3.5 text-[#C9971C]" />
-            <span className="hidden xl:inline">Search...</span>
-            <kbd className="notranslate hidden xl:inline-block px-1.5 py-0.5 text-[10px] font-bold bg-[#FAF5EB] border border-[#EFE4CC] rounded text-[#0B2A5B]">
-              ⌘K
-            </kbd>
-          </button>
+          {canSearch && (
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              style={{
+                height: "36px",
+                backgroundColor: "#FFFFFF",
+                border: "1px solid rgba(226, 181, 68, 0.35)",
+                borderRadius: "9px",
+                color: "#475569",
+                fontSize: "12.5px",
+                fontWeight: 600,
+              }}
+              className="interactive-btn flex items-center gap-2 px-2.5 xl:px-3 hover:border-[#E2B544] hover:text-[#0B2A5B] cursor-pointer shadow-2xs"
+              aria-label="Global Search (Ctrl+K)"
+            >
+              <Search className="w-3.5 h-3.5 text-[#C9971C]" />
+              <span className="hidden xl:inline">Search...</span>
+              <kbd className="notranslate hidden xl:inline-block px-1.5 py-0.5 text-[10px] font-bold bg-[#FAF5EB] border border-[#EFE4CC] rounded text-[#0B2A5B]">
+                ⌘K
+              </kbd>
+            </button>
+          )}
 
           <LanguageSwitcher variant="light" />
 
@@ -191,48 +195,50 @@ export default function Topbar({ title }: TopbarProps) {
             <span>{currentDateLabel || "Today"}</span>
           </div>
 
-          <Link
-            href="/notifications"
-            style={{
-              width: "36px",
-              height: "36px",
-              backgroundColor: "#FFFFFF",
-              border: "1px solid rgba(226, 181, 68, 0.28)",
-              borderRadius: "9px",
-              position: "relative",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              color: "#0B2A5B",
-            }}
-            className="interactive-btn hover:bg-[#FFFDF8] hover:border-[#E2B544] shrink-0"
-            aria-label="Notifications"
-          >
-            <Bell className="w-4 h-4" />
-            {bellCount > 0 && (
-              <span
-                style={{
-                  position: "absolute",
-                  top: "-5px",
-                  right: "-5px",
-                  backgroundColor: "#DC2626",
-                  color: "#FFFFFF",
-                  fontSize: "10px",
-                  fontWeight: 700,
-                  height: "18px",
-                  minWidth: "18px",
-                  padding: "0 4px",
-                  borderRadius: "9999px",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  boxShadow: "0 2px 4px rgba(220, 38, 38, 0.3)",
-                }}
-              >
-                {bellCount}
-              </span>
-            )}
-          </Link>
+          {canViewNotifications && (
+            <Link
+              href="/notifications"
+              style={{
+                width: "36px",
+                height: "36px",
+                backgroundColor: "#FFFFFF",
+                border: "1px solid rgba(226, 181, 68, 0.28)",
+                borderRadius: "9px",
+                position: "relative",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                color: "#0B2A5B",
+              }}
+              className="interactive-btn hover:bg-[#FFFDF8] hover:border-[#E2B544] shrink-0"
+              aria-label="Notifications"
+            >
+              <Bell className="w-4 h-4" />
+              {bellCount > 0 && (
+                <span
+                  style={{
+                    position: "absolute",
+                    top: "-5px",
+                    right: "-5px",
+                    backgroundColor: "#DC2626",
+                    color: "#FFFFFF",
+                    fontSize: "10px",
+                    fontWeight: 700,
+                    height: "18px",
+                    minWidth: "18px",
+                    padding: "0 4px",
+                    borderRadius: "9999px",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    boxShadow: "0 2px 4px rgba(220, 38, 38, 0.3)",
+                  }}
+                >
+                  {bellCount}
+                </span>
+              )}
+            </Link>
+          )}
 
           <div
             style={{ paddingLeft: "10px", borderLeft: "1px solid rgba(226, 181, 68, 0.3)" }}
@@ -309,18 +315,20 @@ export default function Topbar({ title }: TopbarProps) {
                 </div>
               </div>
 
-              <Link
-                href="/notifications"
-                className="relative w-10 h-10 rounded-xl bg-white/10 border border-white/20 flex items-center justify-center text-white shrink-0"
-                aria-label="Notifications"
-              >
-                <Bell className="w-5 h-5" />
-                {bellCount > 0 && (
-                  <span className="absolute -top-1.5 -right-1.5 bg-red-600 text-white text-[10px] font-bold min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center">
-                    {bellCount}
-                  </span>
-                )}
-              </Link>
+              {canViewNotifications && (
+                <Link
+                  href="/notifications"
+                  className="relative w-10 h-10 rounded-xl bg-white/10 border border-white/20 flex items-center justify-center text-white shrink-0"
+                  aria-label="Notifications"
+                >
+                  <Bell className="w-5 h-5" />
+                  {bellCount > 0 && (
+                    <span className="absolute -top-1.5 -right-1.5 bg-red-600 text-white text-[10px] font-bold min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center">
+                      {bellCount}
+                    </span>
+                  )}
+                </Link>
+              )}
             </div>
 
             {/* Bottom Gold Curve into Cream */}
@@ -365,29 +373,33 @@ export default function Topbar({ title }: TopbarProps) {
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setSearchOpen(true)}
-                className="hidden min-[380px]:flex w-9 h-9 rounded-xl bg-white/10 border border-white/20 items-center justify-center text-white shrink-0 cursor-pointer"
-                aria-label="Global Search"
-              >
-                <Search className="w-4 h-4" />
-              </button>
+              {canSearch && (
+                <button
+                  type="button"
+                  onClick={() => setSearchOpen(true)}
+                  className="hidden min-[380px]:flex w-9 h-9 rounded-xl bg-white/10 border border-white/20 items-center justify-center text-white shrink-0 cursor-pointer"
+                  aria-label="Global Search"
+                >
+                  <Search className="w-4 h-4" />
+                </button>
+              )}
 
               <LanguageSwitcher variant="dark" compact />
 
-              <Link
-                href="/notifications"
-                className="relative w-9 h-9 rounded-xl bg-white/10 border border-white/20 flex items-center justify-center text-white shrink-0"
-                aria-label="Notifications"
-              >
-                <Bell className="w-4 h-4" />
-                {bellCount > 0 && (
-                  <span className="absolute -top-1 -right-1 bg-red-600 text-white text-[9.5px] font-bold min-w-[16px] h-[16px] px-1 rounded-full flex items-center justify-center">
-                    {bellCount}
-                  </span>
-                )}
-              </Link>
+              {canViewNotifications && (
+                <Link
+                  href="/notifications"
+                  className="relative w-9 h-9 rounded-xl bg-white/10 border border-white/20 flex items-center justify-center text-white shrink-0"
+                  aria-label="Notifications"
+                >
+                  <Bell className="w-4 h-4" />
+                  {bellCount > 0 && (
+                    <span className="absolute -top-1 -right-1 bg-red-600 text-white text-[9.5px] font-bold min-w-[16px] h-[16px] px-1 rounded-full flex items-center justify-center">
+                      {bellCount}
+                    </span>
+                  )}
+                </Link>
+              )}
             </div>
           </header>
         )}

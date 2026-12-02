@@ -4,6 +4,7 @@ import Sidebar from "@/components/layout/Sidebar";
 import Topbar from "@/components/layout/Topbar";
 import MobileBottomNav from "@/components/layout/MobileBottomNav";
 import GeofenceSessionGuard from "@/components/common/GeofenceSessionGuard";
+import RoutePermissionGuard from "@/components/common/RoutePermissionGuard";
 import { DashboardProvider } from "@/lib/context/DashboardContext";
 import { getSessionPayload } from "@/lib/api/backend";
 
@@ -40,7 +41,7 @@ export default async function AppLayout({
           <Topbar />
           <GeofenceSessionGuard />
           <main style={{ backgroundColor: "#FAF5EB" }} className="flex-1 pb-20 lg:pb-0 print:pb-0 print:bg-white">
-            {children}
+            <RoutePermissionGuard>{children}</RoutePermissionGuard>
           </main>
         </div>
 

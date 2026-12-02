@@ -108,11 +108,15 @@ function BookingDetailsContent() {
 function BookingDetailsInner({ booking }: { booking: BookingRecord }) {
   const {
     role,
+    hasPermission,
     payments,
     refunds,
     cancelBooking,
     updateBookingStatus,
   } = useDashboard();
+  const canEditBooking = hasPermission("Bookings", "canEdit");
+  const canViewInvoice = hasPermission("Invoices & Receipts", "canView");
+  const canRecordPayment = hasPermission("Payments", "canCreate");
 
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
@@ -352,28 +356,34 @@ function BookingDetailsInner({ booking }: { booking: BookingRecord }) {
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">
-            <Link
-              href={`/bookings/new?edit=${booking.receiptNo}`}
-              className="min-h-[42px] rounded-xl bg-white border border-[#EFE4CC] text-[#0B2A5B] text-[13px] font-bold inline-flex items-center justify-center gap-1.5"
-            >
-              <Pencil className="w-3.5 h-3.5" />
-              <span>Edit</span>
-            </Link>
-            <Link
-              href={`/invoices/${booking.receiptNo}?type=invoice`}
-              className="min-h-[42px] rounded-xl bg-white border border-[#EFE4CC] text-[#0B2A5B] text-[13px] font-bold inline-flex items-center justify-center gap-1.5"
-            >
-              <FileText className="w-3.5 h-3.5" />
-              <span>Invoice</span>
-            </Link>
-            <Link
-              href={`/payments?booking=${booking.receiptNo}`}
-              className="min-h-[42px] rounded-xl bg-[#0B2A5B] text-white text-[13px] font-bold inline-flex items-center justify-center gap-1.5"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Record Payment</span>
-            </Link>
-            {booking.status !== "Cancelled" && (
+            {canEditBooking && (
+              <Link
+                href={`/bookings/new?edit=${booking.receiptNo}`}
+                className="min-h-[42px] rounded-xl bg-white border border-[#EFE4CC] text-[#0B2A5B] text-[13px] font-bold inline-flex items-center justify-center gap-1.5"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span>Edit</span>
+              </Link>
+            )}
+            {canViewInvoice && (
+              <Link
+                href={`/invoices/${booking.receiptNo}?type=invoice`}
+                className="min-h-[42px] rounded-xl bg-white border border-[#EFE4CC] text-[#0B2A5B] text-[13px] font-bold inline-flex items-center justify-center gap-1.5"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Invoice</span>
+              </Link>
+            )}
+            {canRecordPayment && (
+              <Link
+                href={`/payments?booking=${booking.receiptNo}`}
+                className="min-h-[42px] rounded-xl bg-[#0B2A5B] text-white text-[13px] font-bold inline-flex items-center justify-center gap-1.5"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Record Payment</span>
+              </Link>
+            )}
+            {canEditBooking && booking.status !== "Cancelled" && (
               <button
                 type="button"
                 onClick={() => setShowCancelConfirm(true)}
@@ -415,39 +425,45 @@ function BookingDetailsInner({ booking }: { booking: BookingRecord }) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <Link
-              href={`/bookings/new?edit=${booking.receiptNo}`}
-              style={{ minHeight: "40px" }}
-              className="interactive-btn px-3.5 py-2 rounded-xl bg-white border border-[#0B2A5B]/30 text-[#0B2A5B] text-[13px] font-bold inline-flex items-center gap-1.5"
-            >
-              <Pencil className="w-3.5 h-3.5" />
-              <span>Edit</span>
-            </Link>
+            {canEditBooking && (
+              <Link
+                href={`/bookings/new?edit=${booking.receiptNo}`}
+                style={{ minHeight: "40px" }}
+                className="interactive-btn px-3.5 py-2 rounded-xl bg-white border border-[#0B2A5B]/30 text-[#0B2A5B] text-[13px] font-bold inline-flex items-center gap-1.5"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span>Edit</span>
+              </Link>
+            )}
 
-            <Link
-              href={`/invoices/${booking.receiptNo}?type=invoice`}
-              style={{ minHeight: "40px" }}
-              className="interactive-btn px-3.5 py-2 rounded-xl bg-white border border-[#0B2A5B]/30 text-[#0B2A5B] text-[13px] font-bold inline-flex items-center gap-1.5"
-            >
-              <FileText className="w-3.5 h-3.5" />
-              <span>Invoice</span>
-            </Link>
+            {canViewInvoice && (
+              <Link
+                href={`/invoices/${booking.receiptNo}?type=invoice`}
+                style={{ minHeight: "40px" }}
+                className="interactive-btn px-3.5 py-2 rounded-xl bg-white border border-[#0B2A5B]/30 text-[#0B2A5B] text-[13px] font-bold inline-flex items-center gap-1.5"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Invoice</span>
+              </Link>
+            )}
 
-            <Link
-              href={`/payments?booking=${booking.receiptNo}`}
-              style={{
-                minHeight: "40px",
-                background: "linear-gradient(135deg, #071E47 0%, #0B2A5B 100%)",
-                color: "#FFFFFF",
-                borderRadius: "10px",
-              }}
-              className="interactive-btn px-4 py-2 text-[13px] font-bold inline-flex items-center gap-1.5"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Record Payment</span>
-            </Link>
+            {canRecordPayment && (
+              <Link
+                href={`/payments?booking=${booking.receiptNo}`}
+                style={{
+                  minHeight: "40px",
+                  background: "linear-gradient(135deg, #071E47 0%, #0B2A5B 100%)",
+                  color: "#FFFFFF",
+                  borderRadius: "10px",
+                }}
+                className="interactive-btn px-4 py-2 text-[13px] font-bold inline-flex items-center gap-1.5"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Record Payment</span>
+              </Link>
+            )}
 
-            {booking.status !== "Cancelled" && (
+            {canEditBooking && booking.status !== "Cancelled" && (
               <button
                 type="button"
                 onClick={() => setShowCancelConfirm(true)}

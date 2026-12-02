@@ -11,18 +11,23 @@ import {
   LayoutGrid,
   Wrench,
 } from "lucide-react";
+import { useDashboard } from "@/lib/context/DashboardContext";
 
 const BOTTOM_ITEMS = [
-  { label: "Home", href: "/dashboard", icon: LayoutDashboard },
-  { label: "Bookings", href: "/bookings", icon: CalendarDays },
-  { label: "Calendar", href: "/calendar", icon: Calendar },
-  { label: "Finance", href: "/payments", icon: CreditCard },
-  { label: "Repairs", href: "/maintenance", icon: Wrench },
+  { label: "Home", href: "/dashboard", icon: LayoutDashboard, permissionModule: "Dashboard" },
+  { label: "Bookings", href: "/bookings", icon: CalendarDays, permissionModule: "Bookings" },
+  { label: "Calendar", href: "/calendar", icon: Calendar, permissionModule: "Calendar" },
+  { label: "Finance", href: "/payments", icon: CreditCard, permissionModule: "Payments" },
+  { label: "Repairs", href: "/maintenance", icon: Wrench, permissionModule: "Maintenance" },
   { label: "More", href: "/more", icon: LayoutGrid },
 ];
 
 export default function MobileBottomNav() {
   const pathname = usePathname();
+  const { hasPermission } = useDashboard();
+  const visibleItems = BOTTOM_ITEMS.filter(
+    (item) => !item.permissionModule || hasPermission(item.permissionModule, "canView")
+  );
 
   return (
     <nav
@@ -30,8 +35,11 @@ export default function MobileBottomNav() {
       style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
       className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#EFE4CC] shadow-[0_-4px_16px_rgba(11,42,91,0.08)] no-print"
     >
-      <ul className="grid grid-cols-6 h-[60px]">
-        {BOTTOM_ITEMS.map((item) => {
+      <ul
+        style={{ gridTemplateColumns: `repeat(${Math.max(1, visibleItems.length)}, minmax(0, 1fr))` }}
+        className="grid h-[60px]"
+      >
+        {visibleItems.map((item) => {
           const Icon = item.icon;
           const isActive =
             pathname === item.href ||

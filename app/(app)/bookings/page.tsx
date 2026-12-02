@@ -46,7 +46,8 @@ function matchesStatusFilter(
 const PAGE_SIZE = 6;
 
 export default function BookingsPage() {
-  const { bookings } = useDashboard();
+  const { bookings, hasPermission } = useDashboard();
+  const canCreateBooking = hasPermission("Bookings", "canCreate");
 
   const [query, setQuery] = useState("");
   const [hallFilter, setHallFilter] = useState<string>("All");
@@ -127,19 +128,21 @@ export default function BookingsPage() {
         <div className="xl:hidden space-y-3.5">
           <div className="flex items-center justify-between gap-2">
             <h1 style={{ color: "#0B2A5B", fontSize: "22px", fontWeight: 700 }}>Bookings</h1>
-            <Link
-              href="/bookings/new"
-              style={{
-                minHeight: "40px",
-                background: "linear-gradient(135deg, #071E47 0%, #0B2A5B 100%)",
-                color: "#FFFFFF",
-                borderRadius: "10px",
-              }}
-              className="interactive-btn px-3.5 py-2 text-[13px] font-bold inline-flex items-center gap-1.5"
-            >
-              <Plus className="w-4 h-4" />
-              <span>New Booking</span>
-            </Link>
+            {canCreateBooking && (
+              <Link
+                href="/bookings/new"
+                style={{
+                  minHeight: "40px",
+                  background: "linear-gradient(135deg, #071E47 0%, #0B2A5B 100%)",
+                  color: "#FFFFFF",
+                  borderRadius: "10px",
+                }}
+                className="interactive-btn px-3.5 py-2 text-[13px] font-bold inline-flex items-center gap-1.5"
+              >
+                <Plus className="w-4 h-4" />
+                <span>New Booking</span>
+              </Link>
+            )}
           </div>
 
           <div className="flex items-center gap-2 bg-white rounded-xl border border-[#EFE4CC] px-3 py-1.5">
@@ -382,19 +385,21 @@ export default function BookingsPage() {
               <span>Export</span>
             </button>
 
-            <Link
-              href="/bookings/new"
-              style={{
-                minHeight: "42px",
-                background: "linear-gradient(135deg, #071E47 0%, #0B2A5B 100%)",
-                color: "#FFFFFF",
-                borderRadius: "10px",
-              }}
-              className="interactive-btn px-4 py-2 text-[13px] font-bold inline-flex items-center gap-1.5"
-            >
-              <Plus className="w-4 h-4" />
-              <span>New Booking</span>
-            </Link>
+            {canCreateBooking && (
+              <Link
+                href="/bookings/new"
+                style={{
+                  minHeight: "42px",
+                  background: "linear-gradient(135deg, #071E47 0%, #0B2A5B 100%)",
+                  color: "#FFFFFF",
+                  borderRadius: "10px",
+                }}
+                className="interactive-btn px-4 py-2 text-[13px] font-bold inline-flex items-center gap-1.5"
+              >
+                <Plus className="w-4 h-4" />
+                <span>New Booking</span>
+              </Link>
+            )}
           </div>
 
           {/* Status Filter Pills with Counts */}

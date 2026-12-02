@@ -199,8 +199,10 @@ export default function AttendancePage() {
     notifications,
     addAdminAlert,
     systemSettings,
+    hasPermission,
   } = useDashboard();
   const isAdmin = role === "admin";
+  const canPunchAttendance = hasPermission("Attendance", "canCreate");
   const actorLabel = isAdmin ? "Admin" : "Manager";
   const targetLat = systemSettings.geofenceLatitude;
   const targetLon = systemSettings.geofenceLongitude;
@@ -750,30 +752,36 @@ export default function AttendancePage() {
         </div>
       </div>
 
-      <div className="space-y-2">
-        <button
-          type="button"
-          onClick={handleCheckInOut}
-          disabled={isVerifyingAction}
-          style={{
-            minHeight: "48px",
-            background: myAttendance.checkedIn ? "#C62828" : "#0B2A5B",
-            color: "#FFFFFF",
-            borderRadius: "12px",
-          }}
-          className="interactive-btn w-full text-[14.5px] font-bold cursor-pointer disabled:opacity-70"
-        >
-          {isVerifyingAction
-            ? "Verifying GPS location..."
-            : myAttendance.checkedIn
-              ? "Check Out"
-              : "Check In"}
-        </button>
+      {canPunchAttendance ? (
+        <div className="space-y-2">
+          <button
+            type="button"
+            onClick={handleCheckInOut}
+            disabled={isVerifyingAction}
+            style={{
+              minHeight: "48px",
+              background: myAttendance.checkedIn ? "#C62828" : "#0B2A5B",
+              color: "#FFFFFF",
+              borderRadius: "12px",
+            }}
+            className="interactive-btn w-full text-[14.5px] font-bold cursor-pointer disabled:opacity-70"
+          >
+            {isVerifyingAction
+              ? "Verifying GPS location..."
+              : myAttendance.checkedIn
+                ? "Check Out"
+                : "Check In"}
+          </button>
 
-        <p className="text-[11px] text-[#5B6474] text-center">
-          Check-ins &amp; geo-fence alerts are sent directly to Admin.
-        </p>
-      </div>
+          <p className="text-[11px] text-[#5B6474] text-center">
+            Check-ins &amp; geo-fence alerts are sent directly to Admin.
+          </p>
+        </div>
+      ) : (
+        <div className="rounded-xl bg-[#FAF7F2] border border-[#EFE4CC] px-3 py-2.5 text-[12px] text-[#5B6474] text-center">
+          Attendance punch-in/out is view-only for your role.
+        </div>
+      )}
     </section>
   );
 

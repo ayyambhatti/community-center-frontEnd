@@ -22,6 +22,10 @@ import {
   LogOut,
   ChevronRight,
   Search,
+  BarChart3,
+  FileSpreadsheet,
+  History,
+  Wallet,
 } from "lucide-react";
 import { useDashboard } from "@/lib/context/DashboardContext";
 
@@ -35,22 +39,27 @@ interface NavItem {
 
 const MAIN_NAV_ITEMS: NavItem[] = [
   { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard, permissionModule: "Dashboard" },
-  { label: "Search", href: "/search", icon: Search },
-  { label: "Notifications", href: "/notifications", icon: Bell, badge: "actionCount" },
+  { label: "Search", href: "/search", icon: Search, permissionModule: "Search" },
+  { label: "Notifications", href: "/notifications", icon: Bell, badge: "actionCount", permissionModule: "Notifications" },
   { label: "Bookings", href: "/bookings", icon: CalendarDays, permissionModule: "Bookings" },
   { label: "Calendar", href: "/calendar", icon: Calendar, permissionModule: "Calendar" },
+  { label: "Customers", href: "/customers", icon: Users, permissionModule: "Customers" },
   { label: "Payments", href: "/payments", icon: CreditCard, permissionModule: "Payments" },
+  { label: "Expenses", href: "/expenses", icon: Wallet, permissionModule: "Expenses" },
   { label: "Deposit Refunds", href: "/deposits/1045", icon: RotateCcw, permissionModule: "Deposit Refunds" },
-  { label: "Invoices & Receipts", href: "/invoices/1048", icon: Receipt, permissionModule: "Payments" },
+  { label: "Invoices & Receipts", href: "/invoices/1048", icon: Receipt, permissionModule: "Invoices & Receipts" },
   { label: "Maintenance", href: "/maintenance", icon: Wrench, permissionModule: "Maintenance" },
   { label: "Inspections", href: "/inspections", icon: ClipboardCheck, permissionModule: "Inspections" },
   { label: "Attendance", href: "/attendance", icon: UserCheck, permissionModule: "Attendance" },
 ];
 
 const ADMIN_NAV_ITEMS: NavItem[] = [
-  { label: "Approvals", href: "/approvals", icon: CheckSquare, badge: "pendingApprovals" },
-  { label: "Users", href: "/users", icon: Users },
-  { label: "Settings", href: "/settings", icon: Settings },
+  { label: "Approvals", href: "/approvals", icon: CheckSquare, badge: "pendingApprovals", permissionModule: "Approvals" },
+  { label: "Analytics", href: "/analytics", icon: BarChart3, permissionModule: "Analytics" },
+  { label: "Reports", href: "/reports", icon: FileSpreadsheet, permissionModule: "Reports" },
+  { label: "Users", href: "/users", icon: Users, permissionModule: "Users" },
+  { label: "Audit Logs", href: "/audit-logs", icon: History, permissionModule: "Audit Logs" },
+  { label: "Settings", href: "/settings", icon: Settings, permissionModule: "Settings" },
   { label: "Help & Guide", href: "/help", icon: HelpCircle },
 ];
 
@@ -59,6 +68,9 @@ export default function Sidebar() {
   const router = useRouter();
   const { role, hasPermission, actionCount, unreadAlertCount, approvals } = useDashboard();
   const visibleMainItems = MAIN_NAV_ITEMS.filter(
+    (item) => !item.permissionModule || hasPermission(item.permissionModule, "canView")
+  );
+  const visibleAdminItems = ADMIN_NAV_ITEMS.filter(
     (item) => !item.permissionModule || hasPermission(item.permissionModule, "canView")
   );
   const notifBadgeCount = role === "admin" ? unreadAlertCount : actionCount;
@@ -77,7 +89,7 @@ export default function Sidebar() {
   };
 
   const renderNavList = (items: NavItem[]) => {
-    const filtered = items === MAIN_NAV_ITEMS ? visibleMainItems : items;
+    const filtered = items === MAIN_NAV_ITEMS ? visibleMainItems : visibleAdminItems;
     return (
       <ul className="space-y-1">
         {filtered.map((item) => {
@@ -230,13 +242,13 @@ export default function Sidebar() {
           <nav className="mt-3.5" aria-label="Main Navigation">
             {renderNavList(MAIN_NAV_ITEMS)}
 
-            {role === "admin" && (
+            {visibleAdminItems.length > 0 && (
               <div className="mt-4 pt-3.5 border-t border-white/15">
                 <div
                   style={{ color: "#F5C444" }}
                   className="text-[10px] uppercase font-bold tracking-wider px-3 mb-2"
                 >
-                  Admin Area
+                  {role === "admin" ? "Admin Area" : "Management & Help"}
                 </div>
                 {renderNavList(ADMIN_NAV_ITEMS)}
               </div>

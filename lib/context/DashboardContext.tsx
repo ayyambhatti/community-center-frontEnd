@@ -441,7 +441,7 @@ export function DashboardProvider({
       const match = rolePermissions.find(
         (p) => p.role === roleTitle && p.module === moduleName
       );
-      if (!match) return systemRole === "manager";
+      if (!match) return false;
       return Boolean(match[action]);
     },
     [systemRole, rolePermissions]
@@ -2036,22 +2036,33 @@ export function DashboardProvider({
       const prevPerms = rolePermissionsStore.getSnapshot();
       let updatedSnapshot: RolePermissionItem[] = [];
       rolePermissionsStore.set((prev) => {
+        const applyFieldChange = (row: RolePermissionItem): RolePermissionItem => {
+          const nextRow = { ...row, [field]: value };
+          if (field === "canView" && !value) {
+            nextRow.canCreate = false;
+            nextRow.canEdit = false;
+          } else if ((field === "canCreate" || field === "canEdit") && value) {
+            nextRow.canView = true;
+          }
+          return nextRow;
+        };
+
         const exists = prev.some((p) => p.role === roleName && p.module === moduleName);
         updatedSnapshot = exists
           ? prev.map((p) =>
-              p.role === roleName && p.module === moduleName ? { ...p, [field]: value } : p
+              p.role === roleName && p.module === moduleName ? applyFieldChange(p) : p
             )
           : [
               ...prev,
-              {
-                id: `rp-${roleName.toLowerCase()}-${moduleName.toLowerCase().replace(/\s+/g, "-")}`,
+              applyFieldChange({
+                id: `rp-${roleName.toLowerCase()}-${moduleName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`,
                 role: roleName,
                 module: moduleName,
-                canView: field === "canView" ? value : false,
-                canCreate: field === "canCreate" ? value : false,
-                canEdit: field === "canEdit" ? value : false,
-                canApprove: field === "canApprove" ? value : false,
-              },
+                canView: false,
+                canCreate: false,
+                canEdit: false,
+                canApprove: false,
+              }),
             ];
         return updatedSnapshot;
       });

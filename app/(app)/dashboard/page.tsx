@@ -63,7 +63,8 @@ function getTodayDateSnapshot() {
 
 export default function DashboardPage() {
   const router = useRouter();
-  const { role, actionCount, bookings, expenses, tickets } = useDashboard();
+  const { role, hasPermission, actionCount, bookings, expenses, tickets } = useDashboard();
+  const canCreateBooking = hasPermission("Bookings", "canCreate");
   const [activeTab, setActiveTab] = useState<DashTab>("tabs");
 
   const greetingTime = useSyncExternalStore(
@@ -103,104 +104,141 @@ export default function DashboardPage() {
     { id: "upcoming", label: "Upcoming", icon: CalendarDays, count: upcomingCount },
   ];
 
-  const tiles: TileTabConfig[] = [
-    {
-      label: "New Booking",
-      href: "/bookings/new",
-      icon: CalendarPlus,
-      cardBg: "#EBF9EE",
-      cardBorder: "#CBEBD2",
-      circleBg: "#15803D",
-      labelColor: "#14532D",
-    },
-    {
-      label: "Bookings List",
-      href: "/bookings",
-      icon: ListChecks,
-      cardBg: "#EAF3FF",
-      cardBorder: "#C8DFFD",
-      circleBg: "#1D6FE2",
-      labelColor: "#1E3A8A",
-    },
-    {
-      label: "Calendar",
-      href: "/calendar",
-      icon: Calendar,
-      cardBg: "#FFF1E6",
-      cardBorder: "#FED8BA",
-      circleBg: "#F97316",
-      labelColor: "#9A3412",
-    },
-    {
-      label: "Payments",
-      href: "/payments",
-      icon: Wallet,
-      cardBg: "#E6F8F5",
-      cardBorder: "#BEECE4",
-      circleBg: "#0D9488",
-      labelColor: "#134E4A",
-    },
-    {
-      label: "Invoices & Receipts",
-      href: "/invoices/1048",
-      icon: Receipt,
-      cardBg: "#EEF0FF",
-      cardBorder: "#D2D8FD",
-      circleBg: "#4F46E5",
-      labelColor: "#312E81",
-    },
-    {
-      label: "Maintenance",
-      href: "/maintenance",
-      icon: Wrench,
-      cardBg: "#F3EEFF",
-      cardBorder: "#DCD0FE",
-      circleBg: "#7C3AED",
-      labelColor: "#4C1D95",
-    },
-    {
-      label: "Attendance",
-      href: "/attendance",
-      icon: UserCheck,
-      cardBg: "#FEF5DD",
-      cardBorder: "#F4DD9D",
-      circleBg: "#D4940E",
-      labelColor: "#78350F",
-    },
-    ...(role === "admin"
-      ? [
-          {
-            label: "Users",
-            href: "/users",
-            icon: Users,
-            cardBg: "#F3EEFF",
-            cardBorder: "#DCD0FE",
-            circleBg: "#7C3AED",
-            labelColor: "#4C1D95",
-          },
-          {
-            label: "Settings",
-            href: "/settings",
-            icon: Settings,
-            cardBg: "#EEF1F6",
-            cardBorder: "#D2DBE8",
-            circleBg: "#475569",
-            labelColor: "#1E293B",
-          },
-        ]
-      : [
-          {
-            label: "To-Do List",
-            href: "/notifications",
-            icon: Bell,
-            cardBg: "#EEF1F6",
-            cardBorder: "#D2DBE8",
-            circleBg: "#475569",
-            labelColor: "#1E293B",
-            badgeCount: actionCount,
-          },
-        ]),
-  ];
+  const tiles: TileTabConfig[] = (
+    [
+      ...(canCreateBooking
+        ? [
+            {
+              label: "New Booking",
+              href: "/bookings/new",
+              icon: CalendarPlus,
+              cardBg: "#EBF9EE",
+              cardBorder: "#CBEBD2",
+              circleBg: "#15803D",
+              labelColor: "#14532D",
+            },
+          ]
+        : []),
+      ...(hasPermission("Bookings", "canView")
+        ? [
+            {
+              label: "Bookings List",
+              href: "/bookings",
+              icon: ListChecks,
+              cardBg: "#EAF3FF",
+              cardBorder: "#C8DFFD",
+              circleBg: "#1D6FE2",
+              labelColor: "#1E3A8A",
+            },
+          ]
+        : []),
+      ...(hasPermission("Calendar", "canView")
+        ? [
+            {
+              label: "Calendar",
+              href: "/calendar",
+              icon: Calendar,
+              cardBg: "#FFF1E6",
+              cardBorder: "#FED8BA",
+              circleBg: "#F97316",
+              labelColor: "#9A3412",
+            },
+          ]
+        : []),
+      ...(hasPermission("Payments", "canView")
+        ? [
+            {
+              label: "Payments",
+              href: "/payments",
+              icon: Wallet,
+              cardBg: "#E6F8F5",
+              cardBorder: "#BEECE4",
+              circleBg: "#0D9488",
+              labelColor: "#134E4A",
+            },
+          ]
+        : []),
+      ...(hasPermission("Invoices & Receipts", "canView")
+        ? [
+            {
+              label: "Invoices & Receipts",
+              href: "/invoices/1048",
+              icon: Receipt,
+              cardBg: "#EEF0FF",
+              cardBorder: "#D2D8FD",
+              circleBg: "#4F46E5",
+              labelColor: "#312E81",
+            },
+          ]
+        : []),
+      ...(hasPermission("Maintenance", "canView")
+        ? [
+            {
+              label: "Maintenance",
+              href: "/maintenance",
+              icon: Wrench,
+              cardBg: "#F3EEFF",
+              cardBorder: "#DCD0FE",
+              circleBg: "#7C3AED",
+              labelColor: "#4C1D95",
+            },
+          ]
+        : []),
+      ...(hasPermission("Attendance", "canView")
+        ? [
+            {
+              label: "Attendance",
+              href: "/attendance",
+              icon: UserCheck,
+              cardBg: "#FEF5DD",
+              cardBorder: "#F4DD9D",
+              circleBg: "#D4940E",
+              labelColor: "#78350F",
+            },
+          ]
+        : []),
+      ...(hasPermission("Users", "canView")
+        ? [
+            {
+              label: "Users",
+              href: "/users",
+              icon: Users,
+              cardBg: "#F3EEFF",
+              cardBorder: "#DCD0FE",
+              circleBg: "#7C3AED",
+              labelColor: "#4C1D95",
+            },
+          ]
+        : []),
+      ...(hasPermission("Settings", "canView")
+        ? [
+            {
+              label: "Settings",
+              href: "/settings",
+              icon: Settings,
+              cardBg: "#EEF1F6",
+              cardBorder: "#D2DBE8",
+              circleBg: "#475569",
+              labelColor: "#1E293B",
+            },
+          ]
+        : []),
+      ...(role !== "admin" && hasPermission("Notifications", "canView")
+        ? [
+            {
+              label: "To-Do List",
+              href: "/notifications",
+              icon: Bell,
+              cardBg: "#EEF1F6",
+              cardBorder: "#D2DBE8",
+              circleBg: "#475569",
+              labelColor: "#1E293B",
+              badgeCount: actionCount,
+            },
+          ]
+        : []),
+    ] as TileTabConfig[]
+  );
 
   const heroBanner = (
     <section
@@ -353,26 +391,28 @@ export default function DashboardPage() {
           </p>
         </div>
 
-        <div className="shrink-0 w-full sm:w-auto">
-          <Link
-            href="/bookings/new"
-            style={{
-              height: "40px",
-              padding: "0 20px",
-              background: "linear-gradient(135deg, #F7E6A9 0%, #E2B544 50%, #C9971C 100%)",
-              border: "1px solid #FFE79A",
-              color: "#041535",
-              borderRadius: "12px",
-              fontSize: "13.5px",
-              fontWeight: 700,
-              boxShadow: "0 4px 16px rgba(201, 151, 28, 0.45)",
-            }}
-            className="interactive-btn inline-flex items-center justify-center gap-2 whitespace-nowrap w-full sm:w-auto"
-          >
-            <Plus className="w-4 h-4 shrink-0" />
-            <span>New Booking</span>
-          </Link>
-        </div>
+        {canCreateBooking && (
+          <div className="shrink-0 w-full sm:w-auto">
+            <Link
+              href="/bookings/new"
+              style={{
+                height: "40px",
+                padding: "0 20px",
+                background: "linear-gradient(135deg, #F7E6A9 0%, #E2B544 50%, #C9971C 100%)",
+                border: "1px solid #FFE79A",
+                color: "#041535",
+                borderRadius: "12px",
+                fontSize: "13.5px",
+                fontWeight: 700,
+                boxShadow: "0 4px 16px rgba(201, 151, 28, 0.45)",
+              }}
+              className="interactive-btn inline-flex items-center justify-center gap-2 whitespace-nowrap w-full sm:w-auto"
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              <span>New Booking</span>
+            </Link>
+          </div>
+        )}
       </div>
     </section>
   );

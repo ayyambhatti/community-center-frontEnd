@@ -20,6 +20,7 @@ import {
   Settings,
   UserCheck,
   Users,
+  Wallet,
 } from "lucide-react";
 import { useDashboard } from "@/lib/context/DashboardContext";
 import PageShell from "@/components/common/PageShell";
@@ -30,11 +31,13 @@ interface MenuLink {
   href: string;
   icon: React.ComponentType<{ className?: string }>;
   badge?: number;
+  permissionModule: string;
+  requiredAction?: "canView" | "canCreate" | "canEdit";
 }
 
 export default function MoreMenuPage() {
   const router = useRouter();
-  const { role, actionCount, approvals } = useDashboard();
+  const { hasPermission, actionCount, approvals } = useDashboard();
   const pendingApprovals = approvals.filter((a) => a.status === "Pending").length;
 
   const operationsLinks: MenuLink[] = [
@@ -43,42 +46,57 @@ export default function MoreMenuPage() {
       subtitle: "Reserve Ground or First Floor",
       href: "/bookings/new",
       icon: CalendarPlus,
+      permissionModule: "Bookings",
+      requiredAction: "canCreate",
     },
     {
       label: "Global Search",
       subtitle: "Find bookings, customers & receipts",
       href: "/search",
       icon: Search,
+      permissionModule: "Search",
     },
     {
       label: "Property Inspections",
       subtitle: "7-point checklist & electricity meter",
       href: "/inspections",
       icon: ClipboardCheck,
+      permissionModule: "Inspections",
+    },
+    {
+      label: "Expenses",
+      subtitle: "Record & track centre expenses",
+      href: "/expenses",
+      icon: Wallet,
+      permissionModule: "Expenses",
     },
     {
       label: "Deposit Refunds",
       subtitle: "Deductions & refund settlement",
       href: "/deposits/1056",
       icon: RotateCcw,
+      permissionModule: "Deposit Refunds",
     },
     {
       label: "Invoices & Receipts",
       subtitle: "Print & download PDF invoices",
       href: "/invoices/1056",
       icon: Receipt,
+      permissionModule: "Invoices & Receipts",
     },
     {
       label: "Customers",
       subtitle: "Applicant directory & ledgers",
       href: "/customers",
       icon: Users,
+      permissionModule: "Customers",
     },
     {
       label: "Staff Attendance (GPS)",
       subtitle: "Check-in & geo-fence logs",
       href: "/attendance",
       icon: UserCheck,
+      permissionModule: "Attendance",
     },
     {
       label: "Notifications",
@@ -86,6 +104,7 @@ export default function MoreMenuPage() {
       href: "/notifications",
       icon: Bell,
       badge: actionCount,
+      permissionModule: "Notifications",
     },
   ];
 
@@ -96,38 +115,51 @@ export default function MoreMenuPage() {
       href: "/approvals",
       icon: CheckSquare,
       badge: pendingApprovals,
+      permissionModule: "Approvals",
     },
     {
       label: "Analytics",
       subtitle: "Revenue, occupancy & KPI charts",
       href: "/analytics",
       icon: BarChart3,
+      permissionModule: "Analytics",
     },
     {
       label: "Reports & Export",
       subtitle: "5-tab financial reports & CSV",
       href: "/reports",
       icon: FileSpreadsheet,
+      permissionModule: "Reports",
     },
     {
       label: "Users & Roles",
       subtitle: "Manage staff accounts & permissions",
       href: "/users",
       icon: Users,
+      permissionModule: "Users",
     },
     {
       label: "Activity Log",
       subtitle: "Full audit trail & CSV export",
       href: "/audit-logs",
       icon: History,
+      permissionModule: "Audit Logs",
     },
     {
       label: "Settings",
       subtitle: "Pricing, electricity rate & geo-fence",
       href: "/settings",
       icon: Settings,
+      permissionModule: "Settings",
     },
   ];
+
+  const visibleOperations = operationsLinks.filter((item) =>
+    hasPermission(item.permissionModule, item.requiredAction || "canView")
+  );
+  const visibleAdmin = adminLinks.filter((item) =>
+    hasPermission(item.permissionModule, item.requiredAction || "canView")
+  );
 
   const handleLogout = async () => {
     try {
@@ -181,9 +213,9 @@ export default function MoreMenuPage() {
 
   return (
     <PageShell title="More Menu" subtitle="All modules, reports, and settings">
-      {renderSection("Operations", operationsLinks)}
+      {visibleOperations.length > 0 && renderSection("Operations", visibleOperations)}
 
-      {role === "admin" && renderSection("Administration", adminLinks)}
+      {visibleAdmin.length > 0 && renderSection("Administration & Reports", visibleAdmin)}
 
       <div className="space-y-2.5 pt-1">
         <Link

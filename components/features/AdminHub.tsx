@@ -1519,7 +1519,7 @@ export default function AdminHub({
                   Roles &amp; Permissions Matrix
                 </h2>
                 <p className="text-[12.5px] text-[#5B6474]">
-                  Admin holds full approval authority across all modules. Toggle View / Create / Edit access per role.
+                  Admin holds full authority across all modules. Toggle View (V), Create (C), or Edit (E) access per role — changes save immediately and enforce across navigation, pages, and API actions.
                 </p>
               </div>
 

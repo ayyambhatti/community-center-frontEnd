@@ -31,7 +31,10 @@ function PaymentsContent() {
     recordPayment,
     addExpense,
     sendPaymentReminders,
+    hasPermission,
   } = useDashboard();
+  const canCreatePayment = hasPermission("Payments", "canCreate");
+  const canCreateExpense = hasPermission("Expenses", "canCreate");
 
   const tabParam = searchParams.get("tab");
   const bookingParam = searchParams.get("booking");
@@ -502,7 +505,7 @@ function PaymentsContent() {
                 </div>
               )}
 
-              {activeTab === "expenses" && (
+              {activeTab === "expenses" && canCreateExpense && (
                 <button
                   type="button"
                   onClick={() => {
@@ -758,142 +761,148 @@ function PaymentsContent() {
           </div>
 
           {/* RIGHT 4 COLS — RECORD PAYMENT FORM (matches 4.10) */}
-          <form
-            onSubmit={handleRecordPayment}
-            className="lg:col-span-4 bg-white rounded-2xl border border-[#EFE4CC] p-5 space-y-4 shadow-2xs"
-          >
-            <h2 style={{ color: "#0B2A5B", fontSize: "17px", fontWeight: 700 }}>
-              Record Payment
-            </h2>
-
-            {savedReceiptInfo && (
-              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-[#15803D] text-[12.5px] font-semibold space-y-1.5 animate-check-pop">
-                <div className="flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>Saved receipt {savedReceiptInfo.receiptNo}</span>
-                </div>
-                <Link
-                  href={`/invoices/${savedReceiptInfo.bookingNo}?type=payment`}
-                  className="inline-flex items-center gap-1 text-[#0B2A5B] underline font-bold"
-                >
-                  Open Printable Receipt →
-                </Link>
-              </div>
-            )}
-
-            <div>
-              <label className="block text-[12px] font-semibold text-[#14213D] mb-1.5">
-                Booking
-              </label>
-              <select aria-label="Booking"
-                value={selectedBookingId}
-                onChange={(e) => handleBookingChange(e.target.value)}
-                style={{ minHeight: "42px" }}
-                className="w-full rounded-xl border border-[#E5D9BF] bg-[#FAF7F2] px-3 text-[13px] font-semibold text-[#0B2A5B] focus:outline-none focus:ring-2 focus:ring-[#E2B544]"
-              >
-                {bookings
-                  .filter((b) => b.status !== "Cancelled" && !b.isFreeUse)
-                  .map((b) => {
-                    const due = getBookingBalance(b);
-                    return (
-                      <option key={b.id} value={b.id}>
-                        BK-2026-{b.receiptNo} · {b.applicantName} ·{" "}
-                        {due > 0 ? `₹${due.toLocaleString("en-IN")} due` : "Paid"}
-                      </option>
-                    );
-                  })}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-[12px] font-semibold text-[#14213D] mb-1.5">
-                Payment Type
-              </label>
-              <select aria-label="Payment Type"
-                value={payType}
-                onChange={(e) => setPayType(e.target.value as PaymentRecord["type"])}
-                style={{ minHeight: "42px" }}
-                className="w-full rounded-xl border border-[#E5D9BF] bg-[#FAF7F2] px-3 text-[13px] font-semibold text-[#0B2A5B] focus:outline-none focus:ring-2 focus:ring-[#E2B544]"
-              >
-                <option value="Rent Balance">Rent (balance)</option>
-                <option value="Advance">Rent advance</option>
-                <option value="Security Deposit">Security deposit</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-[12px] font-semibold text-[#14213D] mb-1.5">
-                Amount (₹)
-              </label>
-              <NumericInput
-                aria-label="Amount (₹)"
-                min={1}
-                required
-                emptyFallback={0}
-                blankWhenZero
-                value={amount}
-                onValueChange={setAmount}
-                style={{ minHeight: "42px" }}
-                className="w-full rounded-xl border border-[#E5D9BF] bg-[#FAF7F2] px-3.5 text-[14px] font-bold text-[#0B2A5B] focus:outline-none focus:ring-2 focus:ring-[#E2B544]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-[12px] font-semibold text-[#14213D] mb-1.5">
-                Mode
-              </label>
-              <div className="grid grid-cols-4 gap-1.5">
-                {(
-                  [
-                    { value: "UPI", label: "UPI" },
-                    { value: "Cash", label: "Cash" },
-                    { value: "Bank Transfer", label: "Bank" },
-                    { value: "Cheque", label: "Cheque" },
-                  ] as const
-                ).map((m) => (
-                  <button
-                    key={m.value}
-                    type="button"
-                    onClick={() => setMode(m.value)}
-                    className={`py-2 rounded-xl text-[12px] font-bold border cursor-pointer transition-all ${
-                      mode === m.value
-                        ? "bg-[#0B2A5B] text-white border-[#0B2A5B]"
-                        : "bg-white text-[#14213D] border-[#EFE4CC]"
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-[12px] font-semibold text-[#14213D] mb-1.5">
-                Reference / UTR
-              </label>
-              <input aria-label="Reference / UTR"
-                type="text"
-                value={reference}
-                onChange={(e) => setReference(e.target.value)}
-                placeholder="e.g. 4291 8833 1102"
-                style={{ minHeight: "42px" }}
-                className="w-full rounded-xl border border-[#E5D9BF] bg-[#FAF7F2] px-3.5 text-[13px] focus:outline-none focus:ring-2 focus:ring-[#E2B544]"
-              />
-            </div>
-
-            <button
-              type="submit"
-              style={{
-                minHeight: "46px",
-                background: "linear-gradient(135deg, #071E47 0%, #0B2A5B 100%)",
-                color: "#FFFFFF",
-                borderRadius: "12px",
-              }}
-              className="interactive-btn w-full text-[13.5px] font-bold cursor-pointer"
+          {canCreatePayment ? (
+            <form
+              onSubmit={handleRecordPayment}
+              className="lg:col-span-4 bg-white rounded-2xl border border-[#EFE4CC] p-5 space-y-4 shadow-2xs"
             >
-              Save & Generate Receipt
-            </button>
-          </form>
+              <h2 style={{ color: "#0B2A5B", fontSize: "17px", fontWeight: 700 }}>
+                Record Payment
+              </h2>
+
+              {savedReceiptInfo && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-[#15803D] text-[12.5px] font-semibold space-y-1.5 animate-check-pop">
+                  <div className="flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>Saved receipt {savedReceiptInfo.receiptNo}</span>
+                  </div>
+                  <Link
+                    href={`/invoices/${savedReceiptInfo.bookingNo}?type=payment`}
+                    className="inline-flex items-center gap-1 text-[#0B2A5B] underline font-bold"
+                  >
+                    Open Printable Receipt →
+                  </Link>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-[12px] font-semibold text-[#14213D] mb-1.5">
+                  Booking
+                </label>
+                <select aria-label="Booking"
+                  value={selectedBookingId}
+                  onChange={(e) => handleBookingChange(e.target.value)}
+                  style={{ minHeight: "42px" }}
+                  className="w-full rounded-xl border border-[#E5D9BF] bg-[#FAF7F2] px-3 text-[13px] font-semibold text-[#0B2A5B] focus:outline-none focus:ring-2 focus:ring-[#E2B544]"
+                >
+                  {bookings
+                    .filter((b) => b.status !== "Cancelled" && !b.isFreeUse)
+                    .map((b) => {
+                      const due = getBookingBalance(b);
+                      return (
+                        <option key={b.id} value={b.id}>
+                          BK-2026-{b.receiptNo} · {b.applicantName} ·{" "}
+                          {due > 0 ? `₹${due.toLocaleString("en-IN")} due` : "Paid"}
+                        </option>
+                      );
+                    })}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[12px] font-semibold text-[#14213D] mb-1.5">
+                  Payment Type
+                </label>
+                <select aria-label="Payment Type"
+                  value={payType}
+                  onChange={(e) => setPayType(e.target.value as PaymentRecord["type"])}
+                  style={{ minHeight: "42px" }}
+                  className="w-full rounded-xl border border-[#E5D9BF] bg-[#FAF7F2] px-3 text-[13px] font-semibold text-[#0B2A5B] focus:outline-none focus:ring-2 focus:ring-[#E2B544]"
+                >
+                  <option value="Rent Balance">Rent (balance)</option>
+                  <option value="Advance">Rent advance</option>
+                  <option value="Security Deposit">Security deposit</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[12px] font-semibold text-[#14213D] mb-1.5">
+                  Amount (₹)
+                </label>
+                <NumericInput
+                  aria-label="Amount (₹)"
+                  min={1}
+                  required
+                  emptyFallback={0}
+                  blankWhenZero
+                  value={amount}
+                  onValueChange={setAmount}
+                  style={{ minHeight: "42px" }}
+                  className="w-full rounded-xl border border-[#E5D9BF] bg-[#FAF7F2] px-3.5 text-[14px] font-bold text-[#0B2A5B] focus:outline-none focus:ring-2 focus:ring-[#E2B544]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[12px] font-semibold text-[#14213D] mb-1.5">
+                  Mode
+                </label>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(
+                    [
+                      { value: "UPI", label: "UPI" },
+                      { value: "Cash", label: "Cash" },
+                      { value: "Bank Transfer", label: "Bank" },
+                      { value: "Cheque", label: "Cheque" },
+                    ] as const
+                  ).map((m) => (
+                    <button
+                      key={m.value}
+                      type="button"
+                      onClick={() => setMode(m.value)}
+                      className={`py-2 rounded-xl text-[12px] font-bold border cursor-pointer transition-all ${
+                        mode === m.value
+                          ? "bg-[#0B2A5B] text-white border-[#0B2A5B]"
+                          : "bg-white text-[#14213D] border-[#EFE4CC]"
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[12px] font-semibold text-[#14213D] mb-1.5">
+                  Reference / UTR
+                </label>
+                <input aria-label="Reference / UTR"
+                  type="text"
+                  value={reference}
+                  onChange={(e) => setReference(e.target.value)}
+                  placeholder="e.g. 4291 8833 1102"
+                  style={{ minHeight: "42px" }}
+                  className="w-full rounded-xl border border-[#E5D9BF] bg-[#FAF7F2] px-3.5 text-[13px] focus:outline-none focus:ring-2 focus:ring-[#E2B544]"
+                />
+              </div>
+
+              <button
+                type="submit"
+                style={{
+                  minHeight: "46px",
+                  background: "linear-gradient(135deg, #071E47 0%, #0B2A5B 100%)",
+                  color: "#FFFFFF",
+                  borderRadius: "12px",
+                }}
+                className="interactive-btn w-full text-[13.5px] font-bold cursor-pointer"
+              >
+                Save & Generate Receipt
+              </button>
+            </form>
+          ) : (
+            <div className="lg:col-span-4 bg-white rounded-2xl border border-[#EFE4CC] p-5 text-[13px] text-[#5B6474] flex items-center justify-center text-center">
+              View-only access: your role does not have Create permission for Payments.
+            </div>
+          )}
         </div>
       </div>
     </PageShell>

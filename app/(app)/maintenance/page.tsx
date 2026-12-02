@@ -73,8 +73,9 @@ function MaintenanceContent() {
   const searchParams = useSearchParams();
   const tabParam = searchParams.get("tab");
 
-  const { role, tickets, updateTicketStatus } = useDashboard();
+  const { role, tickets, updateTicketStatus, hasPermission } = useDashboard();
   const isAdmin = role === "admin";
+  const canCreateTicket = hasPermission("Maintenance", "canCreate");
 
   const [query, setQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("All");
@@ -288,19 +289,21 @@ function MaintenanceContent() {
             ))}
           </select>
 
-          <Link
-            href="/maintenance/new"
-            style={{
-              minHeight: "42px",
-              background: "linear-gradient(135deg, #071E47 0%, #0B2A5B 100%)",
-              color: "#FFFFFF",
-              borderRadius: "10px",
-            }}
-            className="interactive-btn px-4 py-2 text-[13px] font-bold inline-flex items-center gap-1.5"
-          >
-            <Plus className="w-4 h-4" />
-            <span>New Request</span>
-          </Link>
+          {canCreateTicket && (
+            <Link
+              href="/maintenance/new"
+              style={{
+                minHeight: "42px",
+                background: "linear-gradient(135deg, #071E47 0%, #0B2A5B 100%)",
+                color: "#FFFFFF",
+                borderRadius: "10px",
+              }}
+              className="interactive-btn px-4 py-2 text-[13px] font-bold inline-flex items-center gap-1.5"
+            >
+              <Plus className="w-4 h-4" />
+              <span>New Request</span>
+            </Link>
+          )}
         </div>
 
         {/* Status Filter Pills */}

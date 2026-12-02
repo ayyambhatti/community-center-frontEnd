@@ -24,7 +24,8 @@ function getInitials(name: string): string {
 }
 
 export default function CustomersDirectoryView() {
-  const { applicants, bookings, addApplicant } = useDashboard();
+  const { applicants, bookings, addApplicant, hasPermission } = useDashboard();
+  const canCreateCustomer = hasPermission("Customers", "canCreate");
 
   const [query, setQuery] = useState("");
   const [onlyDues, setOnlyDues] = useState(false);
@@ -162,23 +163,25 @@ export default function CustomersDirectoryView() {
             <span>Only with dues</span>
           </label>
 
-          <button
-            type="button"
-            onClick={() => {
-              setShowAddForm((v) => !v);
-              setAddedMessage(null);
-            }}
-            style={{
-              minHeight: "42px",
-              background: "linear-gradient(135deg, #071E47 0%, #0B2A5B 100%)",
-              color: "#FFFFFF",
-              borderRadius: "10px",
-            }}
-            className="interactive-btn px-4 py-2 text-[13px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Add Customer</span>
-          </button>
+          {canCreateCustomer && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowAddForm((v) => !v);
+                setAddedMessage(null);
+              }}
+              style={{
+                minHeight: "42px",
+                background: "linear-gradient(135deg, #071E47 0%, #0B2A5B 100%)",
+                color: "#FFFFFF",
+                borderRadius: "10px",
+              }}
+              className="interactive-btn px-4 py-2 text-[13px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add Customer</span>
+            </button>
+          )}
         </div>
 
         {addedMessage && (
@@ -189,7 +192,7 @@ export default function CustomersDirectoryView() {
         )}
 
         {/* Inline Add Customer Form */}
-        {showAddForm && (
+        {showAddForm && canCreateCustomer && (
           <form
             onSubmit={handleAddCustomer}
             className="bg-white rounded-2xl border border-[#E2B544]/60 p-5 space-y-4 animate-tab-enter shadow-sm"
