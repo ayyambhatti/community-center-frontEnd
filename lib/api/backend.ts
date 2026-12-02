@@ -99,6 +99,24 @@ export async function backendFetch<T = Record<string, unknown>>(
   };
 }
 
+export function extractClientRequestMeta(request: Request): {
+  clientIp: string | null;
+  userAgent: string | null;
+} {
+  const forwarded =
+    request.headers.get("x-forwarded-for") ||
+    request.headers.get("x-real-ip") ||
+    request.headers.get("x-vercel-forwarded-for") ||
+    "";
+  const firstIp = forwarded.split(",")[0]?.trim() || "";
+  const clientIp = firstIp ? firstIp.replace(/^::ffff:/, "").slice(0, 64) : null;
+  const ua = request.headers.get("user-agent")?.trim() || null;
+  return {
+    clientIp,
+    userAgent: ua ? ua.slice(0, 255) : null,
+  };
+}
+
 export async function proxyBackendJson(
   path: string,
   options: { method?: string; body?: unknown } = {}
@@ -117,7 +135,14 @@ export async function proxyBackendJson(
     token: session.token,
     body: options.body,
   });
-  return NextResponse.json(result.data, { status: result.status });
+  const response = NextResponse.json(result.data, { status: result.status });
+  if (
+    result.status === 401 &&
+    (result.data as { code?: string } | null)?.code === "SESSION_REVOKED"
+  ) {
+    response.cookies.delete(SESSION_COOKIE_NAME);
+  }
+  return response;
 }
 
 

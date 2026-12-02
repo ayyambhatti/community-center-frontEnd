@@ -3,6 +3,8 @@ import { cookies } from "next/headers";
 import { backendFetch, getSessionPayload, isBackendConfigured } from "@/lib/api/backend";
 
 export async function POST(request: Request) {
+  const url = new URL(request.url);
+  const clearOnly = url.searchParams.get("clearOnly") === "1";
   const session = await getSessionPayload();
   let body: Record<string, unknown> | undefined;
   try {
@@ -14,7 +16,7 @@ export async function POST(request: Request) {
     // Empty body is valid for normal logout
   }
 
-  if (isBackendConfigured() && session?.token) {
+  if (!clearOnly && isBackendConfigured() && session?.token) {
     try {
       await backendFetch("/api/auth/logout", {
         method: "POST",
@@ -31,8 +33,14 @@ export async function POST(request: Request) {
   return NextResponse.json({ success: true, message: "Logged out successfully" });
 }
 
-export async function GET() {
+export async function GET(request: Request) {
+  const url = new URL(request.url);
+  const reason = url.searchParams.get("reason");
   const cookieStore = await cookies();
   cookieStore.delete("valibhoy_session");
-  return NextResponse.redirect(new URL("/login", "http://localhost:3000"));
+  const loginUrl = new URL(
+    reason ? `/login?reason=${encodeURIComponent(reason)}` : "/login",
+    request.url
+  );
+  return NextResponse.redirect(loginUrl);
 }

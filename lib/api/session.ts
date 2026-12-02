@@ -4,6 +4,7 @@ export const SESSION_COOKIE_NAME = "valibhoy_session";
 
 export interface SessionCookiePayload {
   token?: string;
+  sessionId?: string;
   userId: string;
   name?: string;
   role: string;

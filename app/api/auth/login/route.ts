@@ -1,13 +1,27 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { backendFetch, isBackendConfigured } from "@/lib/api/backend";
+import {
+  backendFetch,
+  extractClientRequestMeta,
+  isBackendConfigured,
+} from "@/lib/api/backend";
 import { SESSION_COOKIE_NAME, signSessionCookie } from "@/lib/api/session";
 
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { userId, password, keepMeSignedIn, gpsGranted, latitude, longitude } = body;
+    const {
+      userId,
+      password,
+      keepMeSignedIn,
+      gpsGranted,
+      latitude,
+      longitude,
+      deviceId,
+      deviceLabel,
+    } = body;
     const trimmedId = String(userId || "").trim().toLowerCase();
+    const { clientIp, userAgent } = extractClientRequestMeta(request);
 
     if (!trimmedId || !password) {
       return NextResponse.json(
@@ -27,6 +41,7 @@ export async function POST(request: Request) {
       success?: boolean;
       requiresLocation?: boolean;
       token?: string;
+      sessionId?: string;
       role?: string;
       code?: string;
       message?: string;
@@ -38,6 +53,10 @@ export async function POST(request: Request) {
         password,
         keepMeSignedIn,
         ...(gpsGranted !== undefined ? { gpsGranted, latitude, longitude } : {}),
+        ...(deviceId ? { deviceId } : {}),
+        ...(deviceLabel ? { deviceLabel } : {}),
+        ...(clientIp ? { clientIp } : {}),
+        ...(userAgent ? { userAgent } : {}),
       },
     });
 
@@ -73,6 +92,7 @@ export async function POST(request: Request) {
     const cookieStore = await cookies();
     const signedCookie = signSessionCookie({
       token: backendToken,
+      ...(result.data.sessionId ? { sessionId: result.data.sessionId } : {}),
       userId: trimmedId,
       name: sessionName,
       role: sessionRole,

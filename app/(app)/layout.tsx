@@ -6,7 +6,7 @@ import MobileBottomNav from "@/components/layout/MobileBottomNav";
 import GeofenceSessionGuard from "@/components/common/GeofenceSessionGuard";
 import RoutePermissionGuard from "@/components/common/RoutePermissionGuard";
 import { DashboardProvider } from "@/lib/context/DashboardContext";
-import { getSessionPayload } from "@/lib/api/backend";
+import { backendFetch, getSessionPayload, isBackendConfigured } from "@/lib/api/backend";
 
 export default async function AppLayout({
   children,
@@ -17,6 +17,20 @@ export default async function AppLayout({
 
   if (!session) {
     redirect("/login");
+  }
+
+  if (isBackendConfigured() && session.token) {
+    try {
+      const authCheck = await backendFetch<{ code?: string }>("/api/auth/me", {
+        token: session.token,
+      });
+      if (authCheck.status === 401) {
+        const reason = authCheck.data?.code === "SESSION_REVOKED" ? "?reason=session_revoked" : "";
+        redirect(`/api/auth/logout${reason}`);
+      }
+    } catch {
+      // Allow client hydration to handle transient backend network hiccups
+    }
   }
 
   const rawRole = String(session.role || "manager").toLowerCase();

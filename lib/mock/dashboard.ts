@@ -299,6 +299,26 @@ export interface RolePermissionItem {
   canApprove: boolean;
 }
 
+export interface UserSessionRecord {
+  id: string;
+  userDbId: string;
+  userId: string;
+  name: string;
+  role: SystemUser["role"] | string;
+  isCurrentSession: boolean;
+  deviceId: string | null;
+  deviceLabel: string | null;
+  ipAddress: string | null;
+  userAgent: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  lastSeenAt: string | null;
+  createdAt: string | null;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  revokedBy: string | null;
+}
+
 export const INITIAL_TODAY_HALL: TodayHallInfo = {
   event: "Wedding",
   applicant: "Mr. Imran Patel",

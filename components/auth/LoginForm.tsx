@@ -5,6 +5,11 @@ import { createPortal } from "react-dom";
 import { User, Lock, Eye, EyeOff, ArrowRight, ShieldCheck, MapPin } from "lucide-react";
 import AppLoading from "@/components/common/AppLoading";
 import { clearGeofenceOutState } from "@/lib/utils/geofence";
+import {
+  getBrowserDeviceLabel,
+  getOrCreateDeviceId,
+  tryGetGrantedCoordinates,
+} from "@/lib/utils/device";
 
 interface LoginFormProps {
   className?: string;
@@ -41,10 +46,13 @@ export default function LoginForm({ className = "" }: LoginFormProps) {
         userIdInputRef.current?.focus();
       }
       const params = new URLSearchParams(window.location.search);
-      if (params.get("reason") === "geofence_timeout") {
+      const reason = params.get("reason");
+      if (reason === "geofence_timeout") {
         setAuthError(
           "You were automatically logged out because you remained outside the community centre premises for 15 minutes. Return to the location to sign in again."
         );
+      } else if (reason === "session_revoked") {
+        setAuthError("Your session was signed out by Admin. Please sign in again.");
       }
     }
   }, []);
@@ -126,6 +134,8 @@ export default function LoginForm({ className = "" }: LoginFormProps) {
     }
 
     try {
+      const deviceId = getOrCreateDeviceId();
+      const deviceLabel = getBrowserDeviceLabel();
       const response = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -136,6 +146,8 @@ export default function LoginForm({ className = "" }: LoginFormProps) {
           gpsGranted: true,
           latitude: loc.latitude,
           longitude: loc.longitude,
+          deviceId,
+          deviceLabel,
         }),
       });
       const data = await response.json();
@@ -169,6 +181,9 @@ export default function LoginForm({ className = "" }: LoginFormProps) {
     setLocationRequiredPrompt(false);
 
     try {
+      const deviceId = getOrCreateDeviceId();
+      const deviceLabel = getBrowserDeviceLabel();
+      const grantedCoords = await tryGetGrantedCoordinates();
       const response = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -176,6 +191,15 @@ export default function LoginForm({ className = "" }: LoginFormProps) {
           userId: userId.trim(),
           password,
           keepMeSignedIn,
+          deviceId,
+          deviceLabel,
+          ...(grantedCoords
+            ? {
+                gpsGranted: true,
+                latitude: grantedCoords.latitude,
+                longitude: grantedCoords.longitude,
+              }
+            : {}),
         }),
       });
 

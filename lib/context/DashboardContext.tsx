@@ -22,6 +22,11 @@ import {
   getTodayISO,
 } from "@/lib/utils/bookings";
 import {
+  getBrowserDeviceLabel,
+  getOrCreateDeviceId,
+  tryGetGrantedCoordinates,
+} from "@/lib/utils/device";
+import {
   ActionItem,
   ApplicantRecord,
   ApprovalItem,
@@ -41,6 +46,7 @@ import {
   StaffAttendanceLogEntry,
   StaffAttendanceRecord,
   SystemUser,
+  UserSessionRecord,
 } from "@/lib/mock/dashboard";
 
 interface CompletedRecord {
@@ -140,6 +146,8 @@ interface DashboardContextType {
   notifications: NotificationRecord[];
   auditLogs: AuditLogEntry[];
   users: SystemUser[];
+  sessions: UserSessionRecord[];
+  currentSessionId: string | null;
   rolePermissions: RolePermissionItem[];
   systemSettings: SystemSettingsState;
 
@@ -220,6 +228,9 @@ interface DashboardContextType {
   updateSystemSettings: (updates: Partial<SystemSettingsState>) => Promise<boolean>;
   resetSystemSettings: () => Promise<boolean>;
   resetTestData: () => Promise<{ ok: boolean; error?: string; totalDeleted?: number }>;
+  refreshSessions: () => Promise<void>;
+  revokeSession: (sessionId: string) => Promise<{ ok: boolean; error?: string }>;
+  revokeOtherSessions: () => Promise<{ ok: boolean; revokedCount?: number; error?: string }>;
   updateRolePermission: (
     roleName: SystemUser["role"],
     moduleName: string,
@@ -399,6 +410,9 @@ export function DashboardProvider({
   const [hallCheckItems, setHallCheckItems] = useState<HallCheckItem[]>(INITIAL_HALL_CHECK_ITEMS);
   const [staffAttendance, setStaffAttendance] = useState<StaffAttendanceRecord[]>([]);
   const [staffAttendanceLogs, setStaffAttendanceLogs] = useState<StaffAttendanceLogEntry[]>([]);
+  const [sessions, setSessions] = useState<UserSessionRecord[]>([]);
+  const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
+  const revokingRedirectRef = useRef(false);
   const myAttendance = useSyncExternalStore(
     myAttendanceStore.subscribe,
     myAttendanceStore.getSnapshot,
@@ -456,6 +470,14 @@ export function DashboardProvider({
   const refreshBootstrap = useCallback(async () => {
     try {
       const res = await fetch("/api/bootstrap", { cache: "no-store" });
+      if (res.status === 401) {
+        if (!revokingRedirectRef.current) {
+          revokingRedirectRef.current = true;
+          await fetch("/api/auth/logout?clearOnly=1", { method: "POST" }).catch(() => {});
+          window.location.href = "/login?reason=session_revoked";
+        }
+        return;
+      }
       if (!res.ok) return;
       const payload = await res.json();
       if (!payload?.data) return;
@@ -527,12 +549,53 @@ export function DashboardProvider({
       if (role === "admin" && Array.isArray(d.users)) {
         usersStore.set(d.users);
       }
+      if (role === "admin" && Array.isArray(d.sessions)) {
+        setSessions(d.sessions);
+        if (typeof d.currentSessionId === "string" || d.currentSessionId === null) {
+          setCurrentSessionId(d.currentSessionId);
+        }
+      }
     } catch {
       // Fall back to local mock state when backend is unavailable
     } finally {
       setIsHydrated(true);
     }
-  }, [role]);
+  }, [role, userId]);
+
+  // Keep active session telemetry (Device ID, Browser, IP, granted GPS, last_seen_at) up to date
+  useEffect(() => {
+    const pingSession = async () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      try {
+        const deviceId = getOrCreateDeviceId();
+        const deviceLabel = getBrowserDeviceLabel();
+        const coords = await tryGetGrantedCoordinates();
+        const res = await fetch("/api/auth/ping-session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            deviceId,
+            deviceLabel,
+            ...(coords ? { latitude: coords.latitude, longitude: coords.longitude } : {}),
+          }),
+        });
+        if (res.status === 401 && !revokingRedirectRef.current) {
+          revokingRedirectRef.current = true;
+          await fetch("/api/auth/logout?clearOnly=1", { method: "POST" }).catch(() => {});
+          window.location.href = "/login?reason=session_revoked";
+        }
+      } catch {
+        // Non-blocking heartbeat
+      }
+    };
+
+    const initial = window.setTimeout(pingSession, 600);
+    const heartbeat = window.setInterval(pingSession, 60000);
+    return () => {
+      window.clearTimeout(initial);
+      window.clearInterval(heartbeat);
+    };
+  }, []);
 
   useEffect(() => {
     const triggerRefresh = () => {
@@ -2024,6 +2087,83 @@ export function DashboardProvider({
     }
   }, [refreshBootstrap]);
 
+  const refreshSessions = useCallback(async () => {
+    if (role !== "admin") return;
+    try {
+      const res = await fetch("/api/sessions", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json().catch(() => null);
+      if (Array.isArray(data?.sessions)) {
+        setSessions(data.sessions);
+        if (typeof data.currentSessionId === "string" || data.currentSessionId === null) {
+          setCurrentSessionId(data.currentSessionId);
+        }
+      }
+    } catch {
+      // Ignore network hiccup
+    }
+  }, [role]);
+
+  const revokeSession = useCallback(
+    async (sessionId: string): Promise<{ ok: boolean; error?: string }> => {
+      setWriteError(null);
+      try {
+        const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/revoke`, {
+          method: "POST",
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          const msg = data?.message || `Could not sign out session (HTTP ${res.status}).`;
+          setWriteError(msg);
+          return { ok: false, error: msg };
+        }
+        if (data?.revokedCurrent) {
+          await fetch("/api/auth/logout?clearOnly=1", { method: "POST" }).catch(() => {});
+          window.location.href = "/login?reason=session_revoked";
+          return { ok: true };
+        }
+        if (Array.isArray(data?.sessions)) {
+          setSessions(data.sessions);
+        } else {
+          await refreshSessions();
+        }
+        return { ok: true };
+      } catch {
+        const msg = "Network error signing out session.";
+        setWriteError(msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [refreshSessions]
+  );
+
+  const revokeOtherSessions = useCallback(async (): Promise<{
+    ok: boolean;
+    revokedCount?: number;
+    error?: string;
+  }> => {
+    setWriteError(null);
+    try {
+      const res = await fetch("/api/sessions/revoke-others", { method: "POST" });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        const msg = data?.message || `Could not sign out other sessions (HTTP ${res.status}).`;
+        setWriteError(msg);
+        return { ok: false, error: msg };
+      }
+      if (Array.isArray(data?.sessions)) {
+        setSessions(data.sessions);
+      } else {
+        await refreshSessions();
+      }
+      return { ok: true, revokedCount: Number(data?.revokedCount ?? 0) };
+    } catch {
+      const msg = "Network error signing out other sessions.";
+      setWriteError(msg);
+      return { ok: false, error: msg };
+    }
+  }, [refreshSessions]);
+
   const updateRolePermission = useCallback(
     (
       roleName: SystemUser["role"],
@@ -2126,6 +2266,8 @@ export function DashboardProvider({
         notifications,
         auditLogs,
         users,
+        sessions,
+        currentSessionId,
         rolePermissions,
         systemSettings,
         addBooking,
@@ -2157,6 +2299,9 @@ export function DashboardProvider({
         updateSystemSettings,
         resetSystemSettings,
         resetTestData,
+        refreshSessions,
+        revokeSession,
+        revokeOtherSessions,
         updateRolePermission,
       }}
     >
