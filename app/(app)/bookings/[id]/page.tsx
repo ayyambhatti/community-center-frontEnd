@@ -1,6 +1,7 @@
 "use client";
 
-import React, { Suspense, useMemo, useState } from "react";
+import React, { Suspense, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
@@ -11,12 +12,16 @@ import {
   Clock,
   CreditCard,
   FileText,
+  Image as ImageIcon,
+  Loader2,
   MapPin,
   Pencil,
   Plus,
   Printer,
   Users,
+  X,
   XCircle,
+  ZoomIn,
 } from "lucide-react";
 import { useDashboard } from "@/lib/context/DashboardContext";
 import type { BookingRecord } from "@/lib/mock/dashboard";
@@ -121,6 +126,44 @@ function BookingDetailsInner({ booking }: { booking: BookingRecord }) {
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
   const [cancelRequestNotice, setCancelRequestNotice] = useState<string | null>(null);
+  const [slipData, setSlipData] = useState<{ name: string; sizeKb: number; dataUrl: string } | null>(null);
+  const [loadingSlip, setLoadingSlip] = useState(false);
+  const [previewSlipOpen, setPreviewSlipOpen] = useState(false);
+
+  useEffect(() => {
+    if (booking.slipPhoto?.dataUrl?.startsWith("data:image/")) {
+      setSlipData(booking.slipPhoto);
+      setLoadingSlip(false);
+      return;
+    }
+    if (!booking.hasBookingSlip) {
+      setSlipData(null);
+      setLoadingSlip(false);
+      return;
+    }
+    let cancelled = false;
+    setLoadingSlip(true);
+    fetch(`/api/bookings/${encodeURIComponent(booking.receiptNo)}/slip`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled) return;
+        const s = data?.slip;
+        if (s && typeof s.dataUrl === "string" && s.dataUrl.startsWith("data:image/")) {
+          setSlipData({ name: s.name || "Physical Booking Slip", sizeKb: Number(s.sizeKb || 0), dataUrl: s.dataUrl });
+        } else {
+          setSlipData(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setSlipData(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingSlip(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [booking.receiptNo, booking.hasBookingSlip, booking.slipPhoto]);
 
   const bookingPayments = useMemo(
     () => payments.filter((p) => p.bookingReceiptNo === booking.receiptNo || p.bookingId === booking.id),
@@ -787,6 +830,109 @@ function BookingDetailsInner({ booking }: { booking: BookingRecord }) {
                 </div>
               </section>
             </div>
+
+            {/* Physical Booking Slip Photo */}
+            <section
+              style={{
+                backgroundColor: "#FFFFFF",
+                border: "1.5px solid #EFE4CC",
+                borderRadius: "18px",
+                padding: "20px",
+              }}
+              className="space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ImageIcon className="w-4 h-4 text-[#C9971C]" />
+                  <h3 style={{ color: "#0B2A5B", fontSize: "15.5px", fontWeight: 700 }}>
+                    Physical Booking Slip (Party Form)
+                  </h3>
+                </div>
+                {slipData && (
+                  <span className="text-[11.5px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2.5 py-0.5">
+                    {slipData.sizeKb} KB
+                  </span>
+                )}
+              </div>
+
+              {loadingSlip ? (
+                <div className="flex items-center gap-2 text-[13px] text-[#5B6474] py-3">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#0B2A5B]" />
+                  <span>Loading Physical Booking Slip photo...</span>
+                </div>
+              ) : slipData ? (
+                <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewSlipOpen(true)}
+                    className="group relative h-32 w-full sm:w-48 shrink-0 rounded-xl overflow-hidden border border-[#E5D9BF] bg-[#FAF7F2] cursor-pointer"
+                  >
+                    <img
+                      src={slipData.dataUrl}
+                      alt={slipData.name}
+                      className="h-full w-full object-cover"
+                    />
+                    <span className="absolute inset-0 bg-[#0B2A5B]/0 group-hover:bg-[#0B2A5B]/35 transition flex items-center justify-center">
+                      <ZoomIn className="w-5 h-5 text-white opacity-0 group-hover:opacity-100 transition" />
+                    </span>
+                  </button>
+                  <div className="space-y-2 min-w-0">
+                    <p className="text-[13.5px] font-semibold text-[#0B2A5B] truncate">
+                      {slipData.name}
+                    </p>
+                    <p className="text-[12.5px] text-[#5B6474]">
+                      Signed physical copy attached at booking creation.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewSlipOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B2A5B] px-3 py-1.5 text-[12.5px] font-semibold text-white hover:bg-[#081F44]"
+                    >
+                      <ZoomIn className="w-3.5 h-3.5" />
+                      View Full Slip
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-[13px] text-[#5B6474]">
+                  No physical booking slip photo attached for this booking.
+                </p>
+              )}
+
+              {previewSlipOpen && slipData && typeof document !== "undefined"
+                ? createPortal(
+                    <div
+                      className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/85 p-4"
+                      onClick={() => setPreviewSlipOpen(false)}
+                    >
+                      <div
+                        className="relative max-w-4xl w-full rounded-2xl bg-white p-3 shadow-2xl"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="flex items-center justify-between px-1 pb-2.5">
+                          <span className="text-[14px] font-bold text-[#0B2A5B] truncate">
+                            {slipData.name} · #{booking.receiptNo}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setPreviewSlipOpen(false)}
+                            className="rounded-lg p-1.5 text-[#5B6474] hover:bg-gray-100"
+                            aria-label="Close slip preview"
+                          >
+                            <X className="w-5 h-5" />
+                          </button>
+                        </div>
+                        <img
+                          src={slipData.dataUrl}
+                          alt={slipData.name}
+                          className="max-h-[80vh] w-full rounded-xl object-contain bg-[#FAF7F2]"
+                        />
+                      </div>
+                    </div>,
+                    document.body
+                  )
+                : null}
+            </section>
           </div>
 
           {/* RIGHT 5/4 COLS — 8-STEP BOOKING TIMELINE */}

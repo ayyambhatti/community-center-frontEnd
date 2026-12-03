@@ -303,19 +303,22 @@ export default function LoginForm({ className = "" }: LoginFormProps) {
 
   return (
     <>
-      {isLoading && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed inset-0 z-50 bg-[#FAF5EB]/90 backdrop-blur-xs flex items-center justify-center animate-fadeIn"
-        >
-          <AppLoading
-            message="Signing in..."
-            submessage="Valibhoy Community Centre"
-            size="lg"
-          />
-        </div>
-      )}
+      {isLoading && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              role="status"
+              aria-live="polite"
+              className="fixed inset-0 z-[1500] bg-[#FAF5EB]/90 backdrop-blur-xs flex items-center justify-center animate-fadeIn"
+            >
+              <AppLoading
+                message="Signing in..."
+                submessage="Valibhoy Community Centre"
+                size="lg"
+              />
+            </div>,
+            document.body
+          )
+        : null}
 
       <div
         style={{

@@ -20,12 +20,12 @@ export default async function LoginPage() {
   return (
     <div
       style={{ backgroundColor: "#FAF5EB" }}
-      className="relative w-full min-h-screen overflow-x-hidden font-sans select-none"
+      className="relative w-full min-h-screen overflow-x-clip font-sans select-none"
     >
       {/* =========================================================================
           DESKTOP VIEW (>= 1024px): 50/50 Dual Canvas with Flowing Gold Wave
           ========================================================================= */}
-      <div className="hidden lg:flex relative w-full h-screen overflow-hidden">
+      <div className="hidden lg:flex relative w-full min-h-screen items-stretch">
         {/* Background SVG Layer */}
         <div className="absolute inset-0 w-full h-full pointer-events-none z-0">
           <svg
@@ -82,13 +82,6 @@ export default async function LoginPage() {
                 <stop offset="100%" stopColor="#FAF5EB" stopOpacity="0" />
               </linearGradient>
 
-              {/* Drop Shadows */}
-              <filter id="ribbonShadow" x="-20%" y="-20%" width="140%" height="140%">
-                <feDropShadow dx="8" dy="3" stdDeviation="12" floodColor="#704D09" floodOpacity="0.28" />
-              </filter>
-              <filter id="navyWaveShadow" x="-10%" y="-10%" width="130%" height="130%">
-                <feDropShadow dx="12" dy="0" stdDeviation="18" floodColor="#000000" floodOpacity="0.3" />
-              </filter>
             </defs>
 
             {/* 1. Base Cream Canvas */}
@@ -114,13 +107,16 @@ export default async function LoginPage() {
               fill="none"
             />
 
-            {/* 3. Left Navy Area with S-Curve Edge */}
-            <g filter="url(#navyWaveShadow)">
-              <path
-                d="M0,0 L710,0 C690,140 660,270 670,400 C680,510 740,590 770,680 C790,750 760,840 705,900 L0,900 Z"
-                fill="url(#navyBgGradient)"
-              />
-            </g>
+            {/* 3. Left Navy Area with S-Curve Edge (soft layered shadow, no SVG filter box clipping) */}
+            <path
+              d="M718,0 C698,140 668,270 678,400 C688,510 748,590 778,680 C798,750 768,840 713,900 L0,900 L0,0 Z"
+              fill="#021028"
+              fillOpacity="0.16"
+            />
+            <path
+              d="M0,0 L710,0 C690,140 660,270 670,400 C680,510 740,590 770,680 C790,750 760,840 705,900 L0,900 Z"
+              fill="url(#navyBgGradient)"
+            />
 
             {/* 4. Bottom-left Silk Sapphire Glow & Lines */}
             <path
@@ -144,12 +140,11 @@ export default async function LoginPage() {
 
             {/* 5. Main Flowing Golden Ribbon (The dividing wave) */}
             <path
-              d="M710,0 C690,140 660,270 670,400 C680,510 740,590 770,680 C790,750 760,840 705,900"
+              d="M714,0 C694,140 664,270 674,400 C684,510 744,590 774,680 C794,750 764,840 709,900"
               stroke="#6B4B0A"
-              strokeWidth="20"
+              strokeWidth="22"
               strokeLinecap="round"
-              strokeOpacity="0.3"
-              filter="url(#ribbonShadow)"
+              strokeOpacity="0.24"
               fill="none"
             />
 
@@ -183,15 +178,14 @@ export default async function LoginPage() {
         {/* LEFT BRANDING HALF (48% width): Centered inside navy area */}
         <section
           aria-label="Community Centre Information"
-          style={{ width: "48%", height: "100%" }}
-          className="relative z-10 flex flex-col items-center justify-center p-8 xl:p-14 text-center"
+          className="relative z-10 w-[48%] shrink-0 flex flex-col items-center justify-center p-6 xl:p-12 text-center"
         >
           {/* Logo with warm radial golden aura */}
           <div className="relative flex items-center justify-center shrink-0">
             <div
               style={{
-                width: "260px",
-                height: "260px",
+                width: "clamp(170px, 18vw, 260px)",
+                height: "clamp(170px, 18vw, 260px)",
                 borderRadius: "50%",
                 background: "radial-gradient(circle, rgba(226,181,68,0.22) 0%, transparent 70%)",
                 position: "absolute",
@@ -206,7 +200,7 @@ export default async function LoginPage() {
               height={210}
               unoptimized
               priority
-              className="rounded-full object-contain select-none"
+              className="rounded-full object-contain select-none w-[clamp(130px,14vw,210px)] h-[clamp(130px,14vw,210px)]"
               style={{ filter: "drop-shadow(0 14px 34px rgba(0,0,0,0.42))" }}
             />
           </div>
@@ -217,10 +211,10 @@ export default async function LoginPage() {
             className="notranslate"
             style={{
               color: "#FFFFFF",
-              fontSize: "30px",
+              fontSize: "clamp(20px, 2.1vw, 30px)",
               fontWeight: 800,
               lineHeight: 1.25,
-              marginTop: "24px",
+              marginTop: "20px",
               fontFamily: "var(--font-poppins), 'Poppins', sans-serif",
               letterSpacing: "-0.01em",
               textShadow: "0 2px 8px rgba(0,0,0,0.35)",
@@ -237,8 +231,8 @@ export default async function LoginPage() {
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              width: "240px",
-              margin: "16px 0",
+              width: "clamp(150px, 16vw, 240px)",
+              margin: "14px 0",
             }}
             aria-hidden="true"
           >
@@ -261,7 +255,7 @@ export default async function LoginPage() {
             lang="gu"
             style={{
               color: "#F5C444",
-              fontSize: "23px",
+              fontSize: "clamp(16px, 1.65vw, 23px)",
               fontWeight: 700,
               lineHeight: 1.35,
               fontFamily: "var(--font-gujarati), 'Noto Sans Gujarati', sans-serif",
@@ -278,9 +272,9 @@ export default async function LoginPage() {
           <p
             style={{
               color: "rgba(255, 255, 255, 0.85)",
-              fontSize: "13.5px",
+              fontSize: "clamp(12px, 1vw, 13.5px)",
               fontWeight: 400,
-              marginTop: "12px",
+              marginTop: "10px",
               letterSpacing: "0.02em",
             }}
           >
@@ -291,13 +285,12 @@ export default async function LoginPage() {
         {/* RIGHT SIGN IN HALF (52% width): Centered floating card over cream */}
         <section
           aria-label="Sign In"
-          style={{ width: "52%", height: "100%" }}
-          className="relative z-10 flex flex-col items-center justify-center p-6 xl:p-10 overflow-y-auto no-scrollbar"
+          className="relative z-10 w-[52%] flex flex-col items-center justify-center pt-16 pb-8 px-6 xl:px-10"
         >
           <div className="absolute top-5 right-6 z-20">
             <LanguageSwitcher variant="light" />
           </div>
-          <div style={{ transform: "translateX(-16px)" }} className="w-full flex justify-center">
+          <div className="w-full flex justify-center">
             <LoginForm />
           </div>
         </section>

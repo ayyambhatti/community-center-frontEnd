@@ -8,14 +8,19 @@ import {
   AlertTriangle,
   ArrowRight,
   Calendar,
+  Camera,
   CheckCircle2,
   Clock,
   Lock,
   Sparkles,
+  Trash2,
+  X,
+  ZoomIn,
 } from "lucide-react";
 import { useDashboard } from "@/lib/context/DashboardContext";
 import BookingDatePicker from "@/components/common/BookingDatePicker";
 import NumericInput from "@/components/common/NumericInput";
+import { compressImageFile } from "@/lib/utils/imageCompression";
 import type { BookingRecord, BookingStatus, HallName, PaymentMode } from "@/lib/mock/dashboard";
 import {
   AC_SURCHARGE_PER_FLOOR,
@@ -199,8 +204,31 @@ export default function NewBookingForm({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showAdvanceErrorDialog, setShowAdvanceErrorDialog] = useState(false);
   const [unavailableDialogMessage, setUnavailableDialogMessage] = useState<string | null>(null);
+  const [slipPhoto, setSlipPhoto] = useState<{ name: string; sizeKb: number; dataUrl: string } | null>(null);
+  const [existingSlipUrl, setExistingSlipUrl] = useState<string | null>(null);
+  const [slipCompressing, setSlipCompressing] = useState(false);
+  const [slipError, setSlipError] = useState<string | null>(null);
+  const [previewSlipOpen, setPreviewSlipOpen] = useState(false);
+  const slipFileInputRef = useRef<HTMLInputElement>(null);
+  const slipSectionRef = useRef<HTMLElement>(null);
   const hasManualDatePickRef = useRef(Boolean(editBooking || initialDateISO));
   const dateTimeSectionRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!editBooking?.receiptNo || !editBooking.hasBookingSlip) return;
+    let active = true;
+    fetch(`/api/bookings/${encodeURIComponent(editBooking.receiptNo)}/slip`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data?.slip?.dataUrl) {
+          setExistingSlipUrl(data.slip.dataUrl);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [editBooking?.receiptNo, editBooking?.hasBookingSlip]);
 
   // Once live bookings hydrate, move untouched default start date off any newly loaded conflicts
   useEffect(() => {
@@ -289,6 +317,32 @@ export default function NewBookingForm({
     return formatShortDate(dateISO);
   }, [dateISO, effectiveEndISO]);
 
+  const handleSlipPhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setSlipError(null);
+    if (!file.type.startsWith("image/")) {
+      setSlipError("Please choose an image file (JPG, PNG, WEBP, HEIC) of the filled Booking Slip.");
+      e.target.value = "";
+      return;
+    }
+    setSlipCompressing(true);
+    try {
+      const compressed = await compressImageFile(file, { maxDimension: 1400, targetMaxKb: 240 });
+      setSlipPhoto({
+        name: compressed.name,
+        sizeKb: compressed.sizeKb,
+        dataUrl: compressed.dataUrl,
+      });
+      setFormError(null);
+    } catch {
+      setSlipError("Could not read this photo. Please try capturing or selecting a clearer image.");
+    } finally {
+      setSlipCompressing(false);
+      e.target.value = "";
+    }
+  };
+
   const handleToggleFreeUse = (checked: boolean) => {
     setIsFreeUse(checked);
     if (checked) {
@@ -354,6 +408,19 @@ export default function NewBookingForm({
       setFormError(
         `Advance paid (₹${effectivePaid.toLocaleString("en-IN")}) cannot exceed the total booking amount (₹${totalCharge.toLocaleString("en-IN")}).`
       );
+      return;
+    }
+
+    const hasSlipAttached = Boolean(
+      slipPhoto?.dataUrl || existingSlipUrl || editBooking?.hasBookingSlip
+    );
+    if (!hasSlipAttached) {
+      const msg =
+        "Physical Booking Slip photo is mandatory. Please upload a photo of the signed form filled by the party.";
+      setSlipError(msg);
+      setFormError(msg);
+      setUnavailableDialogMessage(msg);
+      slipSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
 
@@ -440,6 +507,7 @@ export default function NewBookingForm({
       paymentMode,
       electricityRatePerUnit: liveElectricityRate,
       electricityWaived: isFreeUse,
+      ...(slipPhoto ? { slipPhoto } : {}),
     };
 
     setIsSubmitting(true);
@@ -1052,7 +1120,175 @@ export default function NewBookingForm({
           </div>
         </section>
 
-        {/* 4. Notes & Special Instructions */}
+        {/* 4. Physical Booking Slip Photo (Mandatory) */}
+        <section
+          ref={slipSectionRef}
+          style={{
+            backgroundColor: "#FFFFFF",
+            border: slipError
+              ? "1.5px solid #DC2626"
+              : "1.5px solid rgba(226, 181, 68, 0.45)",
+            borderRadius: "18px",
+            padding: "22px",
+          }}
+          className="animate-fade-up stagger-4 space-y-3.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 style={{ color: "#0B2A5B", fontSize: "16.5px", fontWeight: 700 }}>
+                Physical Booking Slip Photo <span className="text-red-600">*</span>
+              </h2>
+              <p className="text-[12.5px] text-[#5B6880] mt-0.5">
+                Mandatory: upload a clear photo of the signed paper Booking Slip filled by the party at the office. Admin verifies this before approving.
+              </p>
+            </div>
+            {slipPhoto || existingSlipUrl || editBooking?.hasBookingSlip ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[12px] font-bold text-emerald-700">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                {slipPhoto ? `Attached · ${slipPhoto.sizeKb} KB` : "Attached · On File"}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-full bg-red-50 border border-red-200 px-3 py-1 text-[11.5px] font-bold text-red-700">
+                Mandatory *
+              </span>
+            )}
+          </div>
+
+          <input
+            ref={slipFileInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleSlipPhotoChange}
+            className="hidden"
+          />
+
+          {slipPhoto || existingSlipUrl ? (
+            <div className="rounded-xl border border-[#E5D9BF] bg-[#FAF7F2] p-3.5 flex flex-col sm:flex-row sm:items-center gap-4">
+              <button
+                type="button"
+                onClick={() => setPreviewSlipOpen(true)}
+                className="relative group h-28 w-full sm:w-40 shrink-0 rounded-xl overflow-hidden border border-[#E5D9BF] bg-white"
+              >
+                <img
+                  src={slipPhoto?.dataUrl || existingSlipUrl || ""}
+                  alt="Physical Booking Slip"
+                  className="h-full w-full object-cover"
+                />
+                <span className="absolute inset-0 bg-[#0B2A5B]/0 group-hover:bg-[#0B2A5B]/35 transition flex items-center justify-center">
+                  <ZoomIn className="h-5 w-5 text-white opacity-0 group-hover:opacity-100 transition" />
+                </span>
+              </button>
+
+              <div className="min-w-0 flex-1 space-y-2">
+                <div>
+                  <p className="text-[13.5px] font-bold text-[#0B2A5B] truncate">
+                    {slipPhoto?.name || editBooking?.bookingSlipName || "Physical Booking Slip"}
+                  </p>
+                  <p className="text-[12px] text-[#5B6880]">
+                    {slipPhoto
+                      ? `Compressed to ${slipPhoto.sizeKb} KB · Ready to attach`
+                      : `Saved copy (${editBooking?.bookingSlipSizeKb || 0} KB)`}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewSlipOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#0B2A5B]/20 bg-white px-3 py-1.5 text-[12px] font-semibold text-[#0B2A5B] hover:bg-[#0B2A5B]/5"
+                  >
+                    <ZoomIn className="h-3.5 w-3.5" />
+                    View Full Slip
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => slipFileInputRef.current?.click()}
+                    disabled={slipCompressing}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B2A5B] px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-[#081F44] disabled:opacity-60"
+                  >
+                    <Camera className="h-3.5 w-3.5" />
+                    {slipCompressing ? "Compressing..." : "Replace Photo"}
+                  </button>
+                  {slipPhoto && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSlipPhoto(null);
+                        setSlipError(null);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[12px] font-semibold text-red-700 hover:bg-red-100"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Remove
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => slipFileInputRef.current?.click()}
+              disabled={slipCompressing}
+              className="w-full rounded-xl border-2 border-dashed border-[#D6C296] bg-[#FAF7F2] hover:bg-[#FEF9EC] hover:border-[#0B2A5B]/40 transition px-5 py-6 flex flex-col items-center justify-center text-center gap-2"
+            >
+              <div className="h-11 w-11 rounded-full bg-[#0B2A5B]/10 text-[#0B2A5B] flex items-center justify-center">
+                <Camera className="h-5 w-5" />
+              </div>
+              <div>
+                <p className="text-[14px] font-bold text-[#0B2A5B]">
+                  {slipCompressing ? "Compressing photo..." : "Take Photo or Upload Booking Slip"}
+                </p>
+                <p className="text-[12px] text-[#5B6880] mt-0.5">
+                  Physical form signed by the applicant · JPG, PNG or phone camera photo
+                </p>
+              </div>
+            </button>
+          )}
+
+          {slipError && (
+            <p className="text-[12.5px] font-semibold text-red-600 flex items-center gap-1.5">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              {slipError}
+            </p>
+          )}
+
+          {previewSlipOpen && (slipPhoto?.dataUrl || existingSlipUrl) && typeof document !== "undefined"
+            ? createPortal(
+                <div
+                  className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/80 p-4"
+                  onClick={() => setPreviewSlipOpen(false)}
+                >
+                  <div
+                    className="relative max-w-3xl w-full rounded-2xl bg-white p-3 shadow-2xl"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="flex items-center justify-between px-1 pb-2.5">
+                      <span className="text-[14px] font-bold text-[#0B2A5B] truncate">
+                        {slipPhoto?.name || editBooking?.bookingSlipName || "Physical Booking Slip"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewSlipOpen(false)}
+                        className="rounded-lg p-1.5 text-[#5B6880] hover:bg-gray-100"
+                        aria-label="Close slip preview"
+                      >
+                        <X className="h-5 w-5" />
+                      </button>
+                    </div>
+                    <img
+                      src={slipPhoto?.dataUrl || existingSlipUrl || ""}
+                      alt="Physical Booking Slip Full Preview"
+                      className="max-h-[78vh] w-full rounded-xl object-contain bg-[#FAF7F2]"
+                    />
+                  </div>
+                </div>,
+                document.body
+              )
+            : null}
+        </section>
+
+        {/* 5. Notes & Special Instructions */}
         <section
           style={{
             backgroundColor: "#FFFFFF",
@@ -1176,6 +1412,14 @@ export default function NewBookingForm({
                 − ₹{effectivePaid.toLocaleString("en-IN")}
               </span>
             </div>
+            <div className="flex justify-between items-center text-white/85 pt-0.5">
+              <span>Physical Booking Slip *</span>
+              {slipPhoto || existingSlipUrl || editBooking?.hasBookingSlip ? (
+                <span className="text-[12px] font-bold text-emerald-300">Attached</span>
+              ) : (
+                <span className="text-[12px] font-bold text-[#F7E6A9]">Mandatory</span>
+              )}
+            </div>
           </div>
 
           <div className="flex items-baseline justify-between">
@@ -1264,7 +1508,9 @@ export default function NewBookingForm({
                   id="unavailable-dialog-title"
                   className="text-[17px] font-bold text-[#991B1B]"
                 >
-                  {unavailableDialogMessage.toLowerCase().includes("occasion")
+                  {unavailableDialogMessage.toLowerCase().includes("booking slip")
+                    ? "Booking Slip Photo Required"
+                    : unavailableDialogMessage.toLowerCase().includes("occasion")
                     ? "Occasion Details Required"
                     : "Selected Date Unavailable"}
                 </h3>
@@ -1282,20 +1528,37 @@ export default function NewBookingForm({
               >
                 Close
               </button>
-              {!unavailableDialogMessage.toLowerCase().includes("occasion") && (
+              {unavailableDialogMessage.toLowerCase().includes("booking slip") ? (
                 <button
                   type="button"
                   onClick={() => {
                     setUnavailableDialogMessage(null);
-                    dateTimeSectionRef.current?.scrollIntoView({
+                    slipSectionRef.current?.scrollIntoView({
                       behavior: "smooth",
                       block: "center",
                     });
+                    slipFileInputRef.current?.click();
                   }}
                   className="interactive-btn px-4 py-2.5 rounded-xl bg-[#0B2A5B] text-white text-[13px] font-bold cursor-pointer"
                 >
-                  Choose Another Date / Hall
+                  Upload Booking Slip
                 </button>
+              ) : (
+                !unavailableDialogMessage.toLowerCase().includes("occasion") && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUnavailableDialogMessage(null);
+                      dateTimeSectionRef.current?.scrollIntoView({
+                        behavior: "smooth",
+                        block: "center",
+                      });
+                    }}
+                    className="interactive-btn px-4 py-2.5 rounded-xl bg-[#0B2A5B] text-white text-[13px] font-bold cursor-pointer"
+                  >
+                    Choose Another Date / Hall
+                  </button>
+                )
               )}
             </div>
           </div>

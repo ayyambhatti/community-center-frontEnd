@@ -76,6 +76,8 @@ export default function ApprovalDetailModal({
 }: ApprovalDetailModalProps) {
   const [ticketPhotos, setTicketPhotos] = useState<StoredPhoto[]>([]);
   const [loadingPhotos, setLoadingPhotos] = useState(false);
+  const [bookingSlip, setBookingSlip] = useState<StoredPhoto | null>(null);
+  const [loadingBookingSlip, setLoadingBookingSlip] = useState(false);
   const [previewPhoto, setPreviewPhoto] = useState<StoredPhoto | null>(null);
   const [adminNote, setAdminNote] = useState("");
   const [submitting, setSubmitting] = useState<"Approved" | "Rejected" | null>(null);
@@ -199,6 +201,63 @@ export default function ApprovalDetailModal({
       cancelled = true;
     };
   }, [linkedTicket?.id, linkedTicket?.photoCount]);
+
+  // Lazy-load Physical Booking Slip photo whenever Admin opens a Booking approval
+  useEffect(() => {
+    if (!linkedBooking) {
+      setBookingSlip(null);
+      setLoadingBookingSlip(false);
+      return;
+    }
+
+    if (linkedBooking.slipPhoto?.dataUrl?.startsWith("data:image/")) {
+      setBookingSlip({
+        id: `slip-${linkedBooking.receiptNo}`,
+        name: linkedBooking.slipPhoto.name || "Physical Booking Slip",
+        dataUrl: linkedBooking.slipPhoto.dataUrl,
+        sizeKb: linkedBooking.slipPhoto.sizeKb || 0,
+      });
+      setLoadingBookingSlip(false);
+      return;
+    }
+
+    if (!linkedBooking.hasBookingSlip) {
+      setBookingSlip(null);
+      setLoadingBookingSlip(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingBookingSlip(true);
+    fetch(`/api/bookings/${encodeURIComponent(linkedBooking.receiptNo)}/slip`, {
+      cache: "no-store",
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled) return;
+        const s = data?.slip;
+        if (s && typeof s.dataUrl === "string" && s.dataUrl.startsWith("data:image/")) {
+          setBookingSlip({
+            id: `slip-${linkedBooking.receiptNo}`,
+            name: s.name || "Physical Booking Slip",
+            dataUrl: s.dataUrl,
+            sizeKb: Number(s.sizeKb || 0),
+          });
+        } else {
+          setBookingSlip(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setBookingSlip(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingBookingSlip(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [linkedBooking?.receiptNo, linkedBooking?.hasBookingSlip, linkedBooking?.slipPhoto?.dataUrl]);
 
   if (!item || typeof document === "undefined") return null;
 
@@ -480,6 +539,50 @@ export default function ApprovalDetailModal({
               {linkedBooking.cancellationReason && (
                 <DetailRow label="Cancellation Reason" value={linkedBooking.cancellationReason} />
               )}
+
+              {/* Physical Booking Slip (Signed Party Form) */}
+              <div className="space-y-2 pt-1">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[12px] font-bold text-[#0B2A5B] uppercase tracking-wide">
+                    <ImageIcon className="w-3.5 h-3.5 text-[#C9971C]" />
+                    <span>Physical Booking Slip (Party Form)</span>
+                  </div>
+                  {bookingSlip && (
+                    <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2.5 py-0.5">
+                      {bookingSlip.sizeKb} KB · Click image to zoom
+                    </span>
+                  )}
+                </div>
+
+                {loadingBookingSlip ? (
+                  <div className="flex items-center gap-2 text-[12.5px] text-[#5B6474] py-3">
+                    <Loader2 className="w-4 h-4 animate-spin text-[#0B2A5B]" />
+                    <span>Loading Physical Booking Slip photo...</span>
+                  </div>
+                ) : bookingSlip ? (
+                  <button
+                    type="button"
+                    onClick={() => setPreviewPhoto(bookingSlip)}
+                    className="group relative w-full rounded-xl overflow-hidden border border-[#E5D9BF] bg-[#FAF7F2] text-left cursor-pointer"
+                  >
+                    <img
+                      src={bookingSlip.dataUrl}
+                      alt={bookingSlip.name || "Physical Booking Slip"}
+                      className="w-full max-h-64 object-contain bg-[#FAF7F2]"
+                    />
+                    <div className="px-3 py-2 border-t border-[#E5D9BF]/70 bg-white/95 flex items-center justify-between text-[12px] font-semibold text-[#0B2A5B]">
+                      <span className="truncate">{bookingSlip.name}</span>
+                      <span className="shrink-0 text-[#C9971C] group-hover:underline">
+                        Open Full Size →
+                      </span>
+                    </div>
+                  </button>
+                ) : (
+                  <div className="rounded-xl border border-[#EFE4CC] bg-[#FAF7F2] px-3.5 py-2.5 text-[12.5px] text-[#5B6474]">
+                    No physical booking slip photo attached for this booking.
+                  </div>
+                )}
+              </div>
             </div>
           )}
 

@@ -29,7 +29,7 @@ export default function PageShell({
         backgroundColor: "#FAF5EB",
         backgroundImage: "linear-gradient(180deg, #FAF5EB 0%, #F7F0E3 55%, #FAF5EB 100%)",
       }}
-      className="relative w-full min-h-[calc(100dvh-58px)] overflow-x-hidden px-3 pt-3 pb-6 sm:px-6 sm:pt-5 sm:pb-10 lg:px-10 lg:py-8 print:p-0 print:min-h-0 print:bg-none"
+      className="relative w-full min-h-[calc(100dvh-58px)] overflow-x-clip px-3 pt-3 pb-6 sm:px-6 sm:pt-5 sm:pb-10 lg:px-10 lg:py-8 print:p-0 print:min-h-0 print:bg-none"
     >
       {liveAlertBanner && (
         <div

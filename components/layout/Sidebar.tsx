@@ -91,7 +91,7 @@ export default function Sidebar() {
   const renderNavList = (items: NavItem[]) => {
     const filtered = items === MAIN_NAV_ITEMS ? visibleMainItems : visibleAdminItems;
     return (
-      <ul className="space-y-1">
+      <ul className="space-y-0.5">
         {filtered.map((item) => {
           const Icon = item.icon;
           const basePrefix = `/${item.href.split("/").filter(Boolean)[0] || ""}`;
@@ -143,13 +143,13 @@ export default function Sidebar() {
                   borderLeft: itemBorder,
                   color: itemColor,
                   fontWeight: itemWeight,
-                  height: "38px",
+                  height: "34px",
                   borderRadius: "8px",
-                  padding: "0 12px",
+                  padding: "0 11px",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "space-between",
-                  fontSize: "13.5px",
+                  fontSize: "13px",
                   transform: itemTransform,
                   boxShadow: itemShadow,
                   transition: "all 0.18s cubic-bezier(0.16, 1, 0.3, 1)",
@@ -208,12 +208,12 @@ export default function Sidebar() {
         background: "linear-gradient(180deg, #071C44 0%, #09265B 45%, #05183B 100%)",
         borderRight: "1px solid rgba(226, 181, 68, 0.25)",
       }}
-      className="hidden lg:block w-[240px] shrink-0 h-screen sticky top-0 z-30 shadow-xl no-print"
+      className="hidden lg:block w-[240px] shrink-0 h-dvh sticky top-0 z-30 shadow-xl no-print bg-[#071C44]"
       aria-label="Sidebar navigation"
     >
-      <div className="flex flex-col justify-between h-full p-3.5 overflow-y-auto no-scrollbar">
+      <div className="flex flex-col justify-between h-full p-3 overflow-y-auto [scrollbar-width:thin] [scrollbar-color:rgba(226,181,68,0.35)_transparent]">
         <div>
-          <div className="flex items-center gap-2.5 pb-3.5 border-b border-white/15">
+          <div className="flex items-center gap-2.5 pb-2.5 border-b border-white/15">
             <Image
               src="/logo.png"
               alt="Valibhoy Community Centre logo"
@@ -239,14 +239,14 @@ export default function Sidebar() {
             </div>
           </div>
 
-          <nav className="mt-3.5" aria-label="Main Navigation">
+          <nav className="mt-2.5" aria-label="Main Navigation">
             {renderNavList(MAIN_NAV_ITEMS)}
 
             {visibleAdminItems.length > 0 && (
-              <div className="mt-4 pt-3.5 border-t border-white/15">
+              <div className="mt-3 pt-2.5 border-t border-white/15">
                 <div
                   style={{ color: "#F5C444" }}
-                  className="text-[10px] uppercase font-bold tracking-wider px-3 mb-2"
+                  className="text-[10px] uppercase font-bold tracking-wider px-3 mb-1.5"
                 >
                   {role === "admin" ? "Admin Area" : "Management & Help"}
                 </div>
@@ -256,7 +256,7 @@ export default function Sidebar() {
           </nav>
         </div>
 
-        <div style={{ paddingBottom: "28px" }} className="pt-3.5 mt-4 border-t border-white/15">
+        <div className="pt-2.5 pb-2 mt-3 border-t border-white/15 shrink-0">
           <button
             type="button"
             onClick={handleLogout}

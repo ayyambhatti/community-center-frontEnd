@@ -80,6 +80,14 @@ export interface BookingRecord {
   meterClosingUnit?: number;
   meterClosingAt?: string;
   meterClosingBy?: string;
+  hasBookingSlip?: boolean;
+  bookingSlipName?: string;
+  bookingSlipSizeKb?: number;
+  slipPhoto?: {
+    name: string;
+    sizeKb: number;
+    dataUrl: string;
+  };
 }
 
 export interface ApplicantRecord {

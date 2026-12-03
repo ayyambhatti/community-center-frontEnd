@@ -44,11 +44,11 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${poppins.variable} ${notoSansGujarati.variable} h-full`}
+      className={`${poppins.variable} ${notoSansGujarati.variable}`}
       suppressHydrationWarning
     >
       <body
-        className="min-h-full flex flex-col bg-[#FAF5EB] text-ink font-sans antialiased"
+        className="min-h-screen flex flex-col bg-[#FAF5EB] text-ink font-sans antialiased"
         suppressHydrationWarning
       >
         <GoogleTranslateScript />
