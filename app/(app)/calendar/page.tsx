@@ -807,7 +807,7 @@ export default function CalendarPage() {
                 <span className="w-2.5 h-2.5 rounded-full bg-[#F5B700]" /> Pending
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#1D4ED8]" /> Approved
+                <span className="w-2.5 h-2.5 rounded-full bg-[#1D4ED8]" /> Awaiting approval
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-[#C62828]" /> Cancelled

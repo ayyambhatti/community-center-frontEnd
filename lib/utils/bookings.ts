@@ -166,7 +166,28 @@ export function isDateInRange(
   return dateISO >= startISO && dateISO <= effectiveEnd;
 }
 
-/** Checks if a given single date + hall conflicts with any non-cancelled booking or maintenance block. */
+/** Returns true for active bookings that actually hold/lock the hall slot (excludes Cancelled & unapproved requests). */
+export function isApprovedBookingSlot(booking: Pick<BookingRecord, "status">): boolean {
+  return booking.status !== "Cancelled" && booking.status !== "Awaiting approval";
+}
+
+/** Finds an unapproved (Awaiting approval) booking on a date + hall, if any. */
+export function getHallAwaitingApprovalBooking(
+  dateISO: string,
+  hall: string,
+  bookings: BookingRecord[],
+  excludeBookingId?: string
+): BookingRecord | undefined {
+  return bookings.find(
+    (b) =>
+      b.id !== excludeBookingId &&
+      b.status === "Awaiting approval" &&
+      hallsConflict(b.hall, hall) &&
+      isDateInRange(dateISO, b.dateISO, b.endDateISO)
+  );
+}
+
+/** Checks if a given single date + hall conflicts with any approved/scheduled booking or maintenance block. */
 export function getHallDateConflict(
   dateISO: string,
   hall: string,
@@ -177,7 +198,7 @@ export function getHallDateConflict(
   const bookingClash = bookings.find(
     (b) =>
       b.id !== excludeBookingId &&
-      b.status !== "Cancelled" &&
+      isApprovedBookingSlot(b) &&
       hallsConflict(b.hall, hall) &&
       isDateInRange(dateISO, b.dateISO, b.endDateISO)
   );

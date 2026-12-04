@@ -35,6 +35,7 @@ import {
   getHallDateConflict,
   getTodayISO,
   hallsConflict,
+  isApprovedBookingSlot,
   isDateInPast,
   isDateInRange,
 } from "@/lib/utils/bookings";
@@ -253,7 +254,14 @@ export default function NewBookingForm({
       const bookingClash = bookings.find(
         (b) =>
           b.id !== editBooking?.id &&
-          b.status !== "Cancelled" &&
+          isApprovedBookingSlot(b) &&
+          hallsConflict(b.hall, optionHall) &&
+          dateRangesOverlap(dateISO, effectiveEndISO, b.dateISO, b.endDateISO)
+      );
+      const awaitingApprovalClash = bookings.find(
+        (b) =>
+          b.id !== editBooking?.id &&
+          b.status === "Awaiting approval" &&
           hallsConflict(b.hall, optionHall) &&
           dateRangesOverlap(dateISO, effectiveEndISO, b.dateISO, b.endDateISO)
       );
@@ -278,6 +286,13 @@ export default function NewBookingForm({
           hall: optionHall,
           available: false,
           note: `Maintenance · ${maintenanceClash.ticketNo}`,
+        };
+      }
+      if (awaitingApprovalClash) {
+        return {
+          hall: optionHall,
+          available: true,
+          note: `Available · Request #${awaitingApprovalClash.receiptNo} awaiting Admin approval`,
         };
       }
       return {
