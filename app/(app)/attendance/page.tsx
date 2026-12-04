@@ -4,27 +4,49 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import {
-  AlertTriangle,
-  ArrowRight,
-  Bell,
-  Calendar,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Crosshair,
   Download,
   ExternalLink,
+  History,
   MapPin,
   RefreshCw,
   Search,
   ShieldCheck,
   UserCheck,
+  Users,
   X,
+  AlertTriangle,
+  ArrowRight,
+  Bell,
+  Calendar,
 } from "lucide-react";
 import { useDashboard } from "@/lib/context/DashboardContext";
 import { type StaffAttendanceLogEntry } from "@/lib/mock/dashboard";
 import PageShell from "@/components/common/PageShell";
 import StatusBadge from "@/components/common/StatusBadge";
-import { formatShortDate, getTodayISO } from "@/lib/utils/bookings";
+import AttendanceHistorySection, {
+  enumerateDatesDesc,
+  formatAttendanceDayTitle,
+  shiftDateISO,
+} from "@/components/features/AttendanceHistorySection";
+import {
+  buildConsolidatedDayEntries,
+  buildTrackedStaffRoster,
+  calculateDayWorkedMinutes,
+  type DailyAttendanceEntry,
+  formatWorkedDuration,
+  matchesRosterPerson,
+  type RosterPerson,
+} from "@/lib/utils/attendance";
+import {
+  formatShortDate,
+  getIstTimeLabel,
+  getTodayISO,
+  sortAttendancePunchesNewestFirst,
+} from "@/lib/utils/bookings";
 import {
   CENTRE_COORDINATES,
   GEOFENCE_RADIUS_METERS,
@@ -119,55 +141,16 @@ function readBrowserGeolocation(
   });
 }
 
-interface DailyAttendanceEntry extends StaffAttendanceLogEntry {
-  punchCount: number;
-}
-
-function toLocalDateISO(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-function shiftDateISO(dateISO: string, deltaDays: number): string {
-  const d = new Date(`${dateISO}T00:00:00`);
-  if (Number.isNaN(d.getTime())) return dateISO;
-  d.setDate(d.getDate() + deltaDays);
-  return toLocalDateISO(d);
-}
-
-function formatAttendanceDayTitle(dateISO: string, todayISO: string): string {
-  const formatted = formatShortDate(dateISO);
-  if (dateISO === todayISO) return `Today · ${formatted}`;
-  if (dateISO === shiftDateISO(todayISO, -1)) return `Yesterday · ${formatted}`;
-  return formatted;
-}
-
-function enumerateDatesDesc(startISO: string, endISO: string, maxDays = 62): string[] {
-  if (!startISO || !endISO || startISO > endISO) return [];
-  const start = new Date(`${startISO}T00:00:00`);
-  const end = new Date(`${endISO}T00:00:00`);
-  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return [];
-
-  const result: string[] = [];
-  const cur = new Date(end.getTime());
-  while (cur >= start && result.length < maxDays) {
-    result.push(toLocalDateISO(cur));
-    cur.setDate(cur.getDate() - 1);
-  }
-  return result;
-}
-
 function exportAttendanceCsv(rows: DailyAttendanceEntry[]) {
   const csvRows = [
-    ["Date", "Staff Name", "Role", "Check In", "Check Out", "Punches", "Geo Verified", "Latitude", "Longitude", "Status"],
+    ["Date", "Staff Name", "Role", "Punch In", "Punch Out", "Total Hours", "Punches", "Geo Verified", "Latitude", "Longitude", "Status"],
     ...rows.map((r) => [
       formatShortDate(r.dateISO),
       r.name,
       r.roleTitle,
       r.checkInTime,
       r.checkOutTime,
+      r.workedHoursLabel,
       String(r.punchCount),
       r.status === "Absent" ? "Absent" : r.geoVerified ? "Verified" : "No",
       r.latitude !== null && r.latitude !== undefined ? String(r.latitude) : "",
@@ -190,7 +173,8 @@ function exportAttendanceCsv(rows: DailyAttendanceEntry[]) {
 export default function AttendancePage() {
   const {
     role,
-    isHydrated,
+    userId,
+    userName,
     users,
     myAttendance,
     toggleMyCheckIn,
@@ -211,8 +195,13 @@ export default function AttendancePage() {
   const todayISO = getTodayISO();
   const currentMonth = todayISO.slice(0, 7);
 
-  const [clockText, setClockText] = useState("01:38 PM");
+  const [clockText, setClockText] = useState(() => getIstTimeLabel());
   const [adminTab, setAdminTab] = useState<AdminViewTab>("register");
+  const [expandedPunchIds, setExpandedPunchIds] = useState<Record<string, boolean>>({});
+  const [selectedHistoryPerson, setSelectedHistoryPerson] = useState<RosterPerson | null>(null);
+  const togglePunchDetails = useCallback((rowId: string) => {
+    setExpandedPunchIds((prev) => ({ ...prev, [rowId]: !prev[rowId] }));
+  }, []);
   const [geoReading, setGeoReading] = useState<GeoReadingState>({
     status: "checking",
     distanceMeters: null,
@@ -236,13 +225,7 @@ export default function AttendancePage() {
 
   useEffect(() => {
     const updateClock = () => {
-      setClockText(
-        new Date().toLocaleTimeString("en-IN", {
-          hour: "2-digit",
-          minute: "2-digit",
-          hour12: true,
-        })
-      );
+      setClockText(getIstTimeLabel());
     };
     const timer = setInterval(updateClock, 15000);
     const immediate = setTimeout(updateClock, 0);
@@ -366,40 +349,19 @@ export default function AttendancePage() {
   }, [staffAttendanceLogs]);
 
   // Active non-Admin staff roster for automatic Absent generation when no punch occurs
-  const trackedStaffRoster = useMemo(() => {
-    const map = new Map<string, { key: string; staffId: string; userId?: string; name: string; roleTitle: string }>();
-    const activeNonAdminUsers = users.filter(
-      (u) => u.active && u.approvalStatus === "Approved" && u.role !== "Admin"
-    );
+  const trackedStaffRoster = useMemo<RosterPerson[]>(() => {
+    return buildTrackedStaffRoster(users, staffAttendance, allAttendanceLogs);
+  }, [users, staffAttendance, allAttendanceLogs]);
 
-    for (const u of activeNonAdminUsers) {
-      const key = u.name.trim().toLowerCase();
-      map.set(key, {
-        key,
-        staffId: u.id,
-        userId: u.userId,
-        name: u.name,
-        roleTitle: u.role,
-      });
+  const logsByDate = useMemo(() => {
+    const map = new Map<string, StaffAttendanceLogEntry[]>();
+    for (const log of allAttendanceLogs) {
+      const list = map.get(log.dateISO) || [];
+      list.push(log);
+      map.set(log.dateISO, list);
     }
-
-    if (map.size === 0) {
-      for (const s of staffAttendance) {
-        if (s.roleTitle.toLowerCase().includes("admin")) continue;
-        const key = s.name.trim().toLowerCase();
-        if (!map.has(key)) {
-          map.set(key, {
-            key,
-            staffId: s.id,
-            name: s.name,
-            roleTitle: s.roleTitle,
-          });
-        }
-      }
-    }
-
-    return Array.from(map.values());
-  }, [users, staffAttendance]);
+    return map;
+  }, [allAttendanceLogs]);
 
   // Build date-wise consolidated rows + automatic Absent entries for dates with no punch
   const dateConsolidatedLogs = useMemo<DailyAttendanceEntry[]>(() => {
@@ -431,86 +393,16 @@ export default function AttendancePage() {
       targetDates = Array.from(uniqueSet).sort((a, b) => b.localeCompare(a));
     }
 
-    // 2. Group actual punches by dateISO + staff key
-    const logsByDate = new Map<string, StaffAttendanceLogEntry[]>();
-    for (const log of allAttendanceLogs) {
-      const list = logsByDate.get(log.dateISO) || [];
-      list.push(log);
-      logsByDate.set(log.dateISO, list);
-    }
-
     const result: DailyAttendanceEntry[] = [];
-
     for (const dISO of targetDates) {
-      const dayLogs = logsByDate.get(dISO) || [];
-      const byPerson = new Map<string, StaffAttendanceLogEntry[]>();
-
-      for (const l of dayLogs) {
-        const pKey = (l.name || l.userId || l.staffId).trim().toLowerCase();
-        const arr = byPerson.get(pKey) || [];
-        arr.push(l);
-        byPerson.set(pKey, arr);
-      }
-
-      const coveredKeys = new Set<string>();
-
-      for (const [pKey, punches] of byPerson.entries()) {
-        // punches are newest-first from backend; earliest is last, latest is first
-        const latest = punches[0];
-        const earliest = punches[punches.length - 1];
-        const gpsSource = punches.find(
-          (p) => p.latitude !== null && p.latitude !== undefined && p.longitude !== null && p.longitude !== undefined
-        );
-
-        coveredKeys.add(pKey);
-        if (latest.userId) coveredKeys.add(latest.userId.toLowerCase());
-        if (latest.staffId) coveredKeys.add(latest.staffId.toLowerCase());
-
-        result.push({
-          ...latest,
-          checkInTime: earliest.checkInTime,
-          checkOutTime: latest.checkOutTime,
-          geoVerified: punches.some((p) => p.geoVerified),
-          distanceMeters: gpsSource?.distanceMeters ?? latest.distanceMeters ?? null,
-          latitude: gpsSource?.latitude ?? latest.latitude ?? null,
-          longitude: gpsSource?.longitude ?? latest.longitude ?? null,
-          status: punches.some((p) => p.status === "Late") ? "Late" : latest.status,
-          punchCount: punches.length,
-        });
-      }
-
-      // 3. Auto-mark Absent for any tracked non-Admin staff with no punch on dISO (up to today)
-      if (dISO <= todayISO) {
-        for (const staff of trackedStaffRoster) {
-          const matched =
-            coveredKeys.has(staff.key) ||
-            (staff.userId && coveredKeys.has(staff.userId.toLowerCase())) ||
-            coveredKeys.has(staff.staffId.toLowerCase());
-          if (!matched) {
-            result.push({
-              id: `auto-absent-${dISO}-${staff.key}`,
-              staffId: staff.staffId,
-              userId: staff.userId,
-              dateISO: dISO,
-              name: staff.name,
-              roleTitle: staff.roleTitle,
-              checkInTime: "—",
-              checkOutTime: "—",
-              geoVerified: false,
-              distanceMeters: null,
-              latitude: null,
-              longitude: null,
-              status: "Absent",
-              punchCount: 0,
-            });
-          }
-        }
-      }
+      result.push(
+        ...buildConsolidatedDayEntries(logsByDate.get(dISO) || [], dISO, todayISO, trackedStaffRoster)
+      );
     }
-
     return result;
   }, [
     allAttendanceLogs,
+    logsByDate,
     filterMode,
     fromDate,
     selectedDate,
@@ -565,6 +457,161 @@ export default function AttendancePage() {
       }));
   }, [adminVisibleLogs]);
 
+  // Admin quick-overview roster: all users requiring attendance + today's/period summary
+  const adminStaffDirectory = useMemo(() => {
+    const referenceDateISO = filterMode === "date" && selectedDate ? selectedDate : todayISO;
+    const referenceDayRows = buildConsolidatedDayEntries(
+      logsByDate.get(referenceDateISO) || [],
+      referenceDateISO,
+      todayISO,
+      trackedStaffRoster
+    );
+
+    const rosterMap = new Map<string, RosterPerson>();
+    for (const p of trackedStaffRoster) {
+      rosterMap.set(p.key, p);
+    }
+    for (const row of dateConsolidatedLogs) {
+      const key = row.name.trim().toLowerCase();
+      if (!rosterMap.has(key)) {
+        rosterMap.set(key, {
+          key,
+          staffId: row.staffId,
+          userId: row.userId,
+          name: row.name,
+          roleTitle: row.roleTitle,
+        });
+      }
+    }
+
+    const q = searchQuery.trim().toLowerCase();
+
+    return Array.from(rosterMap.values())
+      .map((person) => {
+        const refEntry = referenceDayRows.find((r) => matchesRosterPerson(r, person));
+        const periodEntries = dateConsolidatedLogs.filter((r) => matchesRosterPerson(r, person));
+        const presentDays = periodEntries.filter(
+          (r) => r.status === "Present" || r.status === "Late"
+        ).length;
+        const lateDays = periodEntries.filter((r) => r.status === "Late").length;
+        let totalMinutes = 0;
+        let hasDur = false;
+        let hasOngoing = false;
+        for (const r of periodEntries) {
+          if (r.workedMinutes !== null) {
+            totalMinutes += r.workedMinutes;
+            hasDur = true;
+          }
+          if (r.isOngoing) hasOngoing = true;
+        }
+
+        const currentStatus: "Present" | "Late" | "Absent" = refEntry?.status || "Absent";
+
+        return {
+          person,
+          currentStatus,
+          checkInTime: refEntry?.checkInTime || "—",
+          checkOutTime: refEntry?.checkOutTime || "—",
+          workedHoursLabel: refEntry?.workedHoursLabel || "—",
+          punchCount: refEntry?.punchCount || 0,
+          geoVerified: refEntry?.geoVerified || false,
+          presentDays,
+          lateDays,
+          totalDays: periodEntries.length,
+          periodHoursLabel: hasDur ? formatWorkedDuration(totalMinutes, hasOngoing) : "0m",
+        };
+      })
+      .filter((item) => {
+        if (q) {
+          const matchesQ =
+            item.person.name.toLowerCase().includes(q) ||
+            item.person.roleTitle.toLowerCase().includes(q);
+          if (!matchesQ) return false;
+        }
+        if (statusFilter !== "All" && item.currentStatus !== statusFilter) {
+          return false;
+        }
+        return true;
+      });
+  }, [
+    filterMode,
+    selectedDate,
+    todayISO,
+    logsByDate,
+    trackedStaffRoster,
+    dateConsolidatedLogs,
+    searchQuery,
+    statusFilter,
+  ]);
+
+  const myRosterPerson = useMemo<RosterPerson>(() => {
+    const matchedUser = users.find((u) => u.userId.toLowerCase() === userId.toLowerCase());
+    const resolvedName =
+      matchedUser?.name ||
+      userName ||
+      (role === "admin" ? "Trustee / Admin" : "Centre Manager");
+    const resolvedRole =
+      matchedUser?.role || (role === "admin" ? "Admin" : "Manager");
+    return {
+      key: resolvedName.trim().toLowerCase(),
+      staffId: matchedUser?.id || `st-${userId}`,
+      userId,
+      name: resolvedName,
+      roleTitle: resolvedRole,
+    };
+  }, [users, userId, userName, role]);
+
+  const myTodayPunches = useMemo<StaffAttendanceLogEntry[]>(() => {
+    const todayPunches = (logsByDate.get(todayISO) || []).filter(
+      (l) =>
+        (l.userId && l.userId.toLowerCase() === userId.toLowerCase()) ||
+        l.staffId === `st-${userId}` ||
+        l.staffId === userId ||
+        (userName && l.name.toLowerCase() === userName.toLowerCase())
+    );
+    return [...sortAttendancePunchesNewestFirst(todayPunches)].reverse();
+  }, [logsByDate, todayISO, userId, userName]);
+
+  const myTodaySummary = useMemo(() => {
+    const { totalMinutes, isOngoing } = calculateDayWorkedMinutes(
+      myTodayPunches,
+      todayISO,
+      todayISO
+    );
+    const hasLate = myTodayPunches.some((p) => p.status === "Late");
+    const status: "Present" | "Late" | "Absent" =
+      myTodayPunches.length === 0 ? "Absent" : hasLate ? "Late" : "Present";
+    return {
+      status,
+      hoursLabel: formatWorkedDuration(totalMinutes, isOngoing),
+    };
+  }, [myTodayPunches, todayISO]);
+
+  const modalInitialRange = useMemo(() => {
+    if (filterMode === "range") {
+      return { preset: "custom" as const, from: fromDate, to: toDate };
+    }
+    if (filterMode === "month" && selectedMonth) {
+      const [yStr, mStr] = selectedMonth.split("-");
+      const lastDay = new Date(Number(yStr), Number(mStr), 0).getDate();
+      const endISO = `${selectedMonth}-${String(lastDay).padStart(2, "0")}`;
+      return {
+        preset: (selectedMonth === currentMonth ? "month" : "custom") as "month" | "custom",
+        from: `${selectedMonth}-01`,
+        to: endISO > todayISO ? todayISO : endISO,
+      };
+    }
+    if (filterMode === "all") {
+      return { preset: "all" as const, from: `${currentMonth}-01`, to: todayISO };
+    }
+    const baseMonth = selectedDate ? selectedDate.slice(0, 7) : currentMonth;
+    return {
+      preset: (baseMonth === currentMonth ? "month" : "custom") as "month" | "custom",
+      from: `${baseMonth}-01`,
+      to: selectedDate && selectedDate <= todayISO ? selectedDate : todayISO,
+    };
+  }, [filterMode, fromDate, toDate, selectedMonth, currentMonth, todayISO, selectedDate]);
+
   const adminMetrics = useMemo(() => {
     const uniqueDays = new Set(calendarFilteredLogs.map((e) => e.dateISO)).size;
     const totalRecords = calendarFilteredLogs.length;
@@ -599,16 +646,60 @@ export default function AttendancePage() {
     return "All Recorded Days";
   }, [filterMode, selectedDate, selectedMonth, fromDate, toDate]);
 
-  // Manager / Today's snapshot counts
+  // Manager / Today's consolidated staff entries & current-month metrics
+  const managerTodayLogs = useMemo<DailyAttendanceEntry[]>(() => {
+    return buildConsolidatedDayEntries(
+      logsByDate.get(todayISO) || [],
+      todayISO,
+      todayISO,
+      trackedStaffRoster
+    );
+  }, [logsByDate, todayISO, trackedStaffRoster]);
+
   const todayCounts = useMemo(() => {
-    const present = staffAttendance.filter((s) => s.status === "Present").length;
-    const late = staffAttendance.filter((s) => s.status === "Late").length;
-    const absent = staffAttendance.filter((s) => s.status === "Absent").length;
-    const totalStaff = staffAttendance.length;
+    const present = managerTodayLogs.filter((s) => s.status === "Present").length;
+    const late = managerTodayLogs.filter((s) => s.status === "Late").length;
+    const absent = managerTodayLogs.filter((s) => s.status === "Absent").length;
+    const totalStaff = managerTodayLogs.length;
     const avgPct = totalStaff > 0 ? Math.round(((present + late) / totalStaff) * 100) : 0;
-    const totalLateMonth = staffAttendance.reduce((sum, s) => sum + (s.lateDays || 0), 0);
-    return { present, late, absent, avgPct, totalLateMonth };
-  }, [staffAttendance]);
+    return { present, late, absent, avgPct };
+  }, [managerTodayLogs]);
+
+  const managerMonthMetrics = useMemo(() => {
+    const [yStr, mStr] = currentMonth.split("-");
+    const dt = new Date(Number(yStr), Number(mStr) - 1, 1);
+    const monthLabel = Number.isNaN(dt.getTime())
+      ? currentMonth
+      : dt.toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+
+    const monthDatesSet = new Set<string>();
+    for (const log of allAttendanceLogs) {
+      if (log.dateISO.startsWith(currentMonth)) {
+        monthDatesSet.add(log.dateISO);
+      }
+    }
+    if (monthDatesSet.size === 0) {
+      monthDatesSet.add(todayISO);
+    }
+
+    const monthRows: DailyAttendanceEntry[] = [];
+    for (const dISO of monthDatesSet) {
+      monthRows.push(
+        ...buildConsolidatedDayEntries(logsByDate.get(dISO) || [], dISO, todayISO, trackedStaffRoster)
+      );
+    }
+
+    const attended = monthRows.filter((e) => e.status === "Present" || e.status === "Late").length;
+    const lateCount = monthRows.filter((e) => e.status === "Late").length;
+    const avgPct = monthRows.length > 0 ? Math.round((attended / monthRows.length) * 100) : 0;
+
+    return {
+      monthLabel,
+      workingDays: monthDatesSet.size,
+      avgPct,
+      lateCount,
+    };
+  }, [currentMonth, allAttendanceLogs, logsByDate, todayISO, trackedStaffRoster]);
 
   // Visual dot position inside/outside the 64px radar radius
   const radarDotOffset = useMemo(() => {
@@ -643,8 +734,11 @@ export default function AttendancePage() {
   const myAttendanceCard = (
     <section className="bg-white rounded-2xl border border-[#EFE4CC] p-5 flex flex-col justify-between gap-4 shadow-2xs">
       <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 style={{ color: "#0B2A5B", fontSize: "16.5px", fontWeight: 700 }}>My Attendance</h2>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h2 style={{ color: "#0B2A5B", fontSize: "16.5px", fontWeight: 700 }}>My Attendance</h2>
+            <StatusBadge status={myTodaySummary.status} />
+          </div>
           <span className="text-[12.5px] font-medium text-[#5B6474]">
             {radiusMeters} m Geo-fence
           </span>
@@ -736,20 +830,38 @@ export default function AttendancePage() {
           <span className="leading-snug">{geoReading.message}</span>
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-3 gap-2.5">
           <div className="p-3 rounded-xl bg-[#FAF7F2] border border-[#EFE4CC]">
-            <div className="text-[11.5px] text-[#5B6474]">Check-in</div>
-            <div className="notranslate text-[16px] font-bold text-[#0B2A5B] mt-0.5">
+            <div className="text-[11px] text-[#5B6474]">Punch In</div>
+            <div className="notranslate text-[15px] font-bold text-[#0B2A5B] mt-0.5">
               {myAttendance.checkInTime || "Not yet"}
             </div>
           </div>
           <div className="p-3 rounded-xl bg-[#FAF7F2] border border-[#EFE4CC]">
-            <div className="text-[11.5px] text-[#5B6474]">Check-out</div>
-            <div className="notranslate text-[16px] font-bold text-[#0B2A5B] mt-0.5">
+            <div className="text-[11px] text-[#5B6474]">Punch Out</div>
+            <div className="notranslate text-[15px] font-bold text-[#0B2A5B] mt-0.5">
               {myAttendance.checkOutTime || "—"}
             </div>
           </div>
+          <div className="p-3 rounded-xl bg-[#FAF5EB] border border-[#EFE4CC]">
+            <div className="text-[11px] text-[#5B6474]">Today Hours</div>
+            <div className="notranslate text-[15px] font-bold text-[#0B2A5B] mt-0.5">
+              {myTodaySummary.hoursLabel}
+            </div>
+          </div>
         </div>
+        {myTodayPunches.length > 1 && (
+          <div className="rounded-xl bg-[#FAF5EB] border border-[#EFE4CC] px-3 py-2 text-[11.5px] text-[#0B2A5B] space-y-1">
+            <div className="font-bold">Today&apos;s Punches ({myTodayPunches.length})</div>
+            <div className="flex flex-wrap gap-x-3 gap-y-1 text-[#5B6474]">
+              {myTodayPunches.map((p, idx) => (
+                <span key={p.id} className="notranslate">
+                  #{idx + 1}: {p.checkInTime} – {p.checkOutTime}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {canPunchAttendance ? (
@@ -1132,6 +1244,81 @@ export default function AttendancePage() {
               </div>
             </div>
 
+            {/* Admin Staff Roster List — Quick On-Screen View & Click-for-History */}
+            <section className="bg-white rounded-2xl border border-[#EFE4CC] overflow-hidden shadow-2xs">
+              <div className="px-4 sm:px-5 py-3.5 border-b border-[#F1ECE1] flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Users className="w-4 h-4 text-[#C9971C]" />
+                  <div>
+                    <h2 style={{ color: "#0B2A5B", fontSize: "16px", fontWeight: 700 }}>
+                      Staff Attendance List
+                    </h2>
+                    <p className="text-[11.5px] text-[#5B6474]">
+                      Click any staff member to view their day-by-day Punch In, Punch Out &amp; total hours worked.
+                    </p>
+                  </div>
+                </div>
+                <span className="text-[12px] font-semibold text-[#5B6474]">
+                  {adminStaffDirectory.length} staff member(s)
+                </span>
+              </div>
+
+              {adminStaffDirectory.length === 0 ? (
+                <div className="p-8 text-center text-[13.5px] text-[#5B6474]">
+                  No staff members match the active search or status filter.
+                </div>
+              ) : (
+                <div className="divide-y divide-[#F1ECE1]">
+                  {adminStaffDirectory.map((item) => (
+                    <button
+                      key={item.person.key}
+                      type="button"
+                      onClick={() => setSelectedHistoryPerson(item.person)}
+                      className="w-full text-left px-4 sm:px-5 py-3.5 hover:bg-[#FAF7F2]/80 transition-colors cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-[#0B2A5B] text-[14.5px]">
+                            {item.person.name}
+                          </span>
+                          <StatusBadge status={item.currentStatus} />
+                          {item.punchCount > 1 && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#FAF5EB] border border-[#EFE4CC] text-[10.5px] font-semibold text-[#0B2A5B]">
+                              {item.punchCount} punches
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[12px] text-[#5B6474] flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                          <span>{item.person.roleTitle}</span>
+                          <span className="notranslate">
+                            In: <strong className="text-[#14213D]">{item.checkInTime}</strong> · Out:{" "}
+                            <strong className="text-[#14213D]">{item.checkOutTime}</strong>
+                          </span>
+                          <span className="notranslate inline-flex items-center gap-1 font-semibold text-[#0B2A5B]">
+                            <Clock className="w-3 h-3 text-[#C9971C]" />
+                            <span>{item.workedHoursLabel}</span>
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
+                        <div className="text-left sm:text-right">
+                          <div className="text-[11px] text-[#5B6474]">{periodLabel}</div>
+                          <div className="notranslate text-[12.5px] font-bold text-[#0B2A5B]">
+                            {item.presentDays}/{item.totalDays} days · {item.periodHoursLabel}
+                          </div>
+                        </div>
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#FAF5EB] border border-[#EFE4CC] text-[11.5px] font-bold text-[#0B2A5B]">
+                          <span>History</span>
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+
             {/* Mobile Date-Wise Cards */}
             <div className="md:hidden space-y-4">
               {adminDateGroups.length === 0 ? (
@@ -1171,13 +1358,31 @@ export default function AttendancePage() {
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div>
-                            <div className="font-bold text-[#0B2A5B] text-[15px]">{entry.name}</div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedHistoryPerson({
+                                  key: entry.name.trim().toLowerCase(),
+                                  staffId: entry.staffId,
+                                  userId: entry.userId,
+                                  name: entry.name,
+                                  roleTitle: entry.roleTitle,
+                                })
+                              }
+                              className="font-bold text-[#0B2A5B] text-[15px] hover:underline cursor-pointer text-left"
+                            >
+                              {entry.name}
+                            </button>
                             <div className="text-[12px] text-[#5B6474] flex flex-wrap items-center gap-1.5">
                               <span>{entry.roleTitle}</span>
                               {entry.punchCount > 1 && (
-                                <span className="px-1.5 py-0.5 rounded bg-[#FAF5EB] border border-[#EFE4CC] text-[10.5px] font-semibold text-[#0B2A5B]">
-                                  {entry.punchCount} punches
-                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => togglePunchDetails(entry.id)}
+                                  className="px-1.5 py-0.5 rounded bg-[#FAF5EB] border border-[#EFE4CC] text-[10.5px] font-semibold text-[#0B2A5B] hover:border-[#E2B544] cursor-pointer"
+                                >
+                                  {entry.punchCount} punches {expandedPunchIds[entry.id] ? "▲" : "▼"}
+                                </button>
                               )}
                             </div>
                           </div>
@@ -1188,7 +1393,7 @@ export default function AttendancePage() {
                             No check-in recorded for this date.
                           </div>
                         ) : (
-                          <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[#F1ECE1] text-[12px]">
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-[#F1ECE1] text-[12px]">
                             <div>
                               <div className="text-[#5B6474]">Check-in</div>
                               <div className="notranslate font-bold text-[#0B2A5B]">
@@ -1199,6 +1404,12 @@ export default function AttendancePage() {
                               <div className="text-[#5B6474]">Check-out</div>
                               <div className="notranslate font-semibold text-[#5B6474]">
                                 {entry.checkOutTime}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[#5B6474]">Total Hours</div>
+                              <div className="notranslate font-bold text-[#0B2A5B]">
+                                {entry.workedHoursLabel}
                               </div>
                             </div>
                             <div>
@@ -1229,6 +1440,15 @@ export default function AttendancePage() {
                             </div>
                           </div>
                         )}
+                        {entry.punchCount > 1 && expandedPunchIds[entry.id] && (
+                          <div className="pt-2 border-t border-[#F1ECE1] text-[11.5px] text-[#5B6474] flex flex-wrap gap-x-3 gap-y-1">
+                            {entry.punches.map((p, idx) => (
+                              <span key={p.id} className="notranslate">
+                                <strong className="text-[#0B2A5B]">#{idx + 1}:</strong> {p.checkInTime} – {p.checkOutTime}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -1253,6 +1473,7 @@ export default function AttendancePage() {
                       <th className="py-3 px-5 font-semibold">Staff</th>
                       <th className="py-3 px-4 font-semibold">Check-in</th>
                       <th className="py-3 px-4 font-semibold">Check-out</th>
+                      <th className="py-3 px-4 font-semibold">Hours</th>
                       <th className="py-3 px-4 font-semibold">Geo &amp; GPS</th>
                       <th className="py-3 px-5 text-right font-semibold">Status</th>
                     </tr>
@@ -1260,7 +1481,7 @@ export default function AttendancePage() {
                   <tbody className="divide-y divide-[#F1ECE1]">
                     {adminDateGroups.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="py-10 text-center text-[#5B6474]">
+                        <td colSpan={6} className="py-10 text-center text-[#5B6474]">
                           No attendance entries match this calendar filter.
                         </td>
                       </tr>
@@ -1268,7 +1489,7 @@ export default function AttendancePage() {
                       adminDateGroups.map((group) => (
                         <React.Fragment key={group.dateISO}>
                           <tr className="bg-[#FAF5EB]/80 border-y border-[#EFE4CC]">
-                            <td colSpan={5} className="py-2 px-5">
+                            <td colSpan={6} className="py-2 px-5">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="notranslate text-[12.5px] font-extrabold text-[#0B2A5B]">
                                   {formatAttendanceDayTitle(group.dateISO, todayISO)}
@@ -1286,21 +1507,51 @@ export default function AttendancePage() {
                           {group.entries.map((entry) => (
                             <tr key={entry.id} className="hover:bg-[#FAF7F2]/70 transition-colors">
                               <td className="py-3 px-5">
-                                <div className="font-bold text-[#0B2A5B]">
-                                  {entry.name}
+                                <div className="font-bold text-[#0B2A5B] flex flex-wrap items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSelectedHistoryPerson({
+                                        key: entry.name.trim().toLowerCase(),
+                                        staffId: entry.staffId,
+                                        userId: entry.userId,
+                                        name: entry.name,
+                                        roleTitle: entry.roleTitle,
+                                      })
+                                    }
+                                    className="hover:underline cursor-pointer text-left"
+                                  >
+                                    {entry.name}
+                                  </button>
                                   {entry.punchCount > 1 && (
-                                    <span className="ml-2 px-1.5 py-0.5 rounded bg-[#FAF5EB] border border-[#EFE4CC] text-[10.5px] font-semibold text-[#0B2A5B]">
-                                      {entry.punchCount} punches
-                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => togglePunchDetails(entry.id)}
+                                      className="px-1.5 py-0.5 rounded bg-[#FAF5EB] border border-[#EFE4CC] text-[10.5px] font-semibold text-[#0B2A5B] hover:border-[#E2B544] cursor-pointer"
+                                    >
+                                      {entry.punchCount} punches {expandedPunchIds[entry.id] ? "▲" : "▼"}
+                                    </button>
                                   )}
                                 </div>
                                 <div className="text-[12px] text-[#5B6474]">{entry.roleTitle}</div>
+                                {entry.punchCount > 1 && expandedPunchIds[entry.id] && (
+                                  <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[#5B6474]">
+                                    {entry.punches.map((p, idx) => (
+                                      <span key={p.id} className="notranslate">
+                                        <strong className="text-[#0B2A5B]">#{idx + 1}:</strong> {p.checkInTime} – {p.checkOutTime}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
                               </td>
                               <td className="notranslate py-3 px-4 text-[#14213D] font-medium">
                                 {entry.checkInTime}
                               </td>
                               <td className="notranslate py-3 px-4 text-[#5B6474]">
                                 {entry.checkOutTime}
+                              </td>
+                              <td className="notranslate py-3 px-4 font-bold text-[#0B2A5B]">
+                                {entry.workedHoursLabel}
                               </td>
                               <td className="py-3 px-4 font-semibold">
                                 {entry.status === "Absent" ? (
@@ -1375,29 +1626,55 @@ export default function AttendancePage() {
 
                 {/* Mobile Cards for Manager */}
                 <div className="md:hidden space-y-2.5">
-                  {staffAttendance.map((s) => (
-                    <div
-                      key={s.id}
-                      className="rounded-xl border border-[#F1ECE1] bg-[#FAF7F2]/60 p-3 space-y-1.5"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="font-bold text-[#0B2A5B] text-[14px]">{s.name}</div>
-                          <div className="text-[11.5px] text-[#5B6474]">{s.roleTitle}</div>
-                        </div>
-                        <StatusBadge status={s.status} />
-                      </div>
-                      <div className="flex items-center justify-between text-[12px] text-[#5B6474] pt-1">
-                        <span className="notranslate">
-                          In: <strong className="text-[#0B2A5B]">{s.checkInTime}</strong> · Out:{" "}
-                          {s.checkOutTime}
-                        </span>
-                        <span className={s.geoVerified ? "font-semibold text-[#15803D]" : ""}>
-                          {s.geoVerified ? "Geo Verified" : "—"}
-                        </span>
-                      </div>
+                  {managerTodayLogs.length === 0 ? (
+                    <div className="rounded-xl border border-[#F1ECE1] bg-[#FAF7F2]/60 p-4 text-center text-[12.5px] text-[#5B6474]">
+                      No staff check-ins recorded today yet.
                     </div>
-                  ))}
+                  ) : (
+                    managerTodayLogs.map((s) => (
+                      <div
+                        key={s.id}
+                        className="rounded-xl border border-[#F1ECE1] bg-[#FAF7F2]/60 p-3 space-y-1.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="font-bold text-[#0B2A5B] text-[14px]">{s.name}</div>
+                            <div className="text-[11.5px] text-[#5B6474] flex flex-wrap items-center gap-1.5">
+                              <span>{s.roleTitle}</span>
+                              {s.punchCount > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => togglePunchDetails(`mgr-${s.id}`)}
+                                  className="px-1.5 py-0.5 rounded bg-white border border-[#EFE4CC] text-[10px] font-semibold text-[#0B2A5B] cursor-pointer"
+                                >
+                                  {s.punchCount} punches {expandedPunchIds[`mgr-${s.id}`] ? "▲" : "▼"}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <StatusBadge status={s.status} />
+                        </div>
+                        <div className="flex items-center justify-between text-[12px] text-[#5B6474] pt-1">
+                          <span className="notranslate">
+                            In: <strong className="text-[#0B2A5B]">{s.checkInTime}</strong> · Out:{" "}
+                            {s.checkOutTime}
+                          </span>
+                          <span className={s.geoVerified ? "font-semibold text-[#15803D]" : ""}>
+                            {s.geoVerified ? "Geo Verified" : "—"}
+                          </span>
+                        </div>
+                        {s.punchCount > 1 && expandedPunchIds[`mgr-${s.id}`] && (
+                          <div className="pt-1.5 border-t border-[#EAE2D3] text-[11px] text-[#5B6474] flex flex-wrap gap-x-3 gap-y-0.5">
+                            {s.punches.map((p, idx) => (
+                              <span key={p.id} className="notranslate">
+                                <strong className="text-[#0B2A5B]">#{idx + 1}:</strong> {p.checkInTime} – {p.checkOutTime}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))
+                  )}
                 </div>
 
                 {/* Desktop Table for Manager */}
@@ -1413,28 +1690,56 @@ export default function AttendancePage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#F1ECE1]">
-                      {staffAttendance.map((s) => (
-                        <tr key={s.id}>
-                          <td className="py-3 pr-3">
-                            <div className="font-bold text-[#0B2A5B]">{s.name}</div>
-                            <div className="text-[12px] text-[#5B6474]">{s.roleTitle}</div>
-                          </td>
-                          <td className="notranslate py-3 px-3 text-[#14213D] font-medium">
-                            {s.checkInTime}
-                          </td>
-                          <td className="notranslate py-3 px-3 text-[#5B6474]">{s.checkOutTime}</td>
-                          <td className="py-3 px-3 font-semibold">
-                            {s.geoVerified ? (
-                              <span className="text-[#15803D]">Verified</span>
-                            ) : (
-                              <span className="text-[#5B6474]">—</span>
-                            )}
-                          </td>
-                          <td className="py-3 pl-3 text-right">
-                            <StatusBadge status={s.status} />
+                      {managerTodayLogs.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="py-6 text-center text-[13px] text-[#5B6474]">
+                            No staff check-ins recorded today yet.
                           </td>
                         </tr>
-                      ))}
+                      ) : (
+                        managerTodayLogs.map((s) => (
+                          <tr key={s.id}>
+                            <td className="py-3 pr-3">
+                              <div className="font-bold text-[#0B2A5B]">
+                                {s.name}
+                                {s.punchCount > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => togglePunchDetails(`mgr-${s.id}`)}
+                                    className="ml-2 px-1.5 py-0.5 rounded bg-[#FAF5EB] border border-[#EFE4CC] text-[10.5px] font-semibold text-[#0B2A5B] hover:border-[#E2B544] cursor-pointer"
+                                  >
+                                    {s.punchCount} punches {expandedPunchIds[`mgr-${s.id}`] ? "▲" : "▼"}
+                                  </button>
+                                )}
+                              </div>
+                              <div className="text-[12px] text-[#5B6474]">{s.roleTitle}</div>
+                              {s.punchCount > 1 && expandedPunchIds[`mgr-${s.id}`] && (
+                                <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[#5B6474]">
+                                  {s.punches.map((p, idx) => (
+                                    <span key={p.id} className="notranslate">
+                                      <strong className="text-[#0B2A5B]">#{idx + 1}:</strong> {p.checkInTime} – {p.checkOutTime}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </td>
+                            <td className="notranslate py-3 px-3 text-[#14213D] font-medium">
+                              {s.checkInTime}
+                            </td>
+                            <td className="notranslate py-3 px-3 text-[#5B6474]">{s.checkOutTime}</td>
+                            <td className="py-3 px-3 font-semibold">
+                              {s.geoVerified ? (
+                                <span className="text-[#15803D]">Verified</span>
+                              ) : (
+                                <span className="text-[#5B6474]">—</span>
+                              )}
+                            </td>
+                            <td className="py-3 pl-3 text-right">
+                              <StatusBadge status={s.status} />
+                            </td>
+                          </tr>
+                        ))
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -1445,27 +1750,29 @@ export default function AttendancePage() {
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
               <div className="bg-white rounded-2xl border border-[#EFE4CC] p-4 sm:p-5">
                 <div className="text-[12px] font-medium text-[#5B6474]">
-                  October · Working Days
+                  {managerMonthMetrics.monthLabel} · Working Days
                 </div>
-                <div className="text-[26px] font-extrabold text-[#0B2A5B] mt-1">17</div>
+                <div className="text-[26px] font-extrabold text-[#0B2A5B] mt-1">
+                  {managerMonthMetrics.workingDays}
+                </div>
               </div>
 
               <div className="bg-white rounded-2xl border border-[#EFE4CC] p-4 sm:p-5">
                 <div className="text-[12px] font-medium text-[#5B6474]">Average Attendance</div>
                 <div className="text-[26px] font-extrabold text-[#15803D] mt-1">
-                  {todayCounts.avgPct}%
+                  {managerMonthMetrics.avgPct}%
                 </div>
               </div>
 
               <div className="bg-white rounded-2xl border border-[#EFE4CC] p-4 sm:p-5">
                 <div className="text-[12px] font-medium text-[#5B6474]">Late Check-ins</div>
                 <div className="text-[26px] font-extrabold text-[#8A6510] mt-1">
-                  {todayCounts.totalLateMonth}
+                  {managerMonthMetrics.lateCount}
                 </div>
               </div>
 
-              <Link
-                href="/reports"
+              <a
+                href="#my-attendance-history"
                 style={{
                   background: "linear-gradient(155deg, #071E47 0%, #0B2A5B 100%)",
                   borderRadius: "16px",
@@ -1474,17 +1781,92 @@ export default function AttendancePage() {
                 className="interactive-card p-4 sm:p-5 flex flex-col justify-between col-span-2 lg:col-span-1 shadow-md"
               >
                 <div className="text-[12px] text-white/80 font-medium">
-                  Attendance Summary Report
+                  Personal Attendance Log
                 </div>
                 <div className="text-[16px] font-bold text-[#F4CF6A] inline-flex items-center gap-1.5 mt-2">
-                  <span>Export PDF / Excel</span>
+                  <span>View My History</span>
                   <ArrowRight className="w-4 h-4" />
                 </div>
-              </Link>
+              </a>
             </div>
+
+            {/* MANAGER'S OWN DETAILED ATTENDANCE HISTORY (Strictly Own Records) */}
+            <section
+              id="my-attendance-history"
+              className="bg-white rounded-2xl border border-[#EFE4CC] p-4 sm:p-5 space-y-4 shadow-2xs"
+            >
+              <AttendanceHistorySection
+                person={myRosterPerson}
+                allLogs={allAttendanceLogs}
+                logsByDate={logsByDate}
+                todayISO={todayISO}
+                initialPreset="month"
+                initialFromDate={`${currentMonth}-01`}
+                initialToDate={todayISO}
+                title="My Attendance History"
+                subtitle={`${myRosterPerson.name} · View your Punch In, Punch Out, total hours worked & status by date range.`}
+              />
+            </section>
           </>
         )}
       </div>
+
+      {/* Admin Staff Detailed Attendance History Modal */}
+      {isAdmin &&
+        selectedHistoryPerson &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="user-attendance-history-title"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-5"
+          >
+            <div className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl bg-white border border-[#EFE4CC] shadow-2xl overflow-hidden">
+              <div className="px-5 py-4 border-b border-[#EFE4CC] bg-[#FAF7F2] flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-[#0B2A5B] text-[#F4CF6A] flex items-center justify-center shrink-0">
+                    <History className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2
+                      id="user-attendance-history-title"
+                      className="text-[16.5px] font-bold text-[#0B2A5B] truncate"
+                    >
+                      {selectedHistoryPerson.name} — Attendance History
+                    </h2>
+                    <p className="text-[12px] text-[#5B6474] truncate">
+                      {selectedHistoryPerson.roleTitle} · Day-by-day Punch In, Punch Out &amp; hours worked
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedHistoryPerson(null)}
+                  aria-label="Close attendance history"
+                  className="p-2 rounded-xl text-[#5B6474] hover:bg-white border border-transparent hover:border-[#EFE4CC] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-4 sm:p-5 overflow-y-auto">
+                <AttendanceHistorySection
+                  key={`${selectedHistoryPerson.key}-${modalInitialRange.preset}-${modalInitialRange.from}-${modalInitialRange.to}`}
+                  person={selectedHistoryPerson}
+                  allLogs={allAttendanceLogs}
+                  logsByDate={logsByDate}
+                  todayISO={todayISO}
+                  initialPreset={modalInitialRange.preset}
+                  initialFromDate={modalInitialRange.from}
+                  initialToDate={modalInitialRange.to}
+                  title="Selected Date Range"
+                />
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {geoDialog && typeof document !== "undefined" && createPortal(
         <div

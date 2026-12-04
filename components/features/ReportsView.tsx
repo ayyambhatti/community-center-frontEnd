@@ -6,9 +6,14 @@ import { ArrowLeft, Download, Filter, Printer, ShieldAlert } from "lucide-react"
 import { useDashboard } from "@/lib/context/DashboardContext";
 import PageShell from "@/components/common/PageShell";
 import StatusBadge from "@/components/common/StatusBadge";
-import { formatBookingCode } from "@/lib/utils/bookings";
+import { enumerateDatesDesc, formatAttendanceDayTitle } from "@/components/features/AttendanceHistorySection";
+import {
+  buildConsolidatedDayEntries,
+  buildTrackedStaffRoster,
+} from "@/lib/utils/attendance";
+import { formatBookingCode, formatShortDate, getTodayISO } from "@/lib/utils/bookings";
 
-type ReportTab = "bookings" | "payments" | "expenses" | "refunds" | "maintenance";
+type ReportTab = "bookings" | "payments" | "expenses" | "refunds" | "maintenance" | "attendance";
 
 const REPORT_TABS: Array<{ id: ReportTab; label: string }> = [
   { id: "bookings", label: "Bookings" },
@@ -16,10 +21,11 @@ const REPORT_TABS: Array<{ id: ReportTab; label: string }> = [
   { id: "expenses", label: "Expenses" },
   { id: "refunds", label: "Deposit Refunds" },
   { id: "maintenance", label: "Maintenance & Repairs" },
+  { id: "attendance", label: "Staff Attendance" },
 ];
 
 export default function ReportsView() {
-  const { role, bookings, payments, expenses, refunds, tickets } = useDashboard();
+  const { role, bookings, payments, expenses, refunds, tickets, users, staffAttendance, staffAttendanceLogs } = useDashboard();
 
   const [activeTab, setActiveTab] = useState<ReportTab>("bookings");
   const [fromDate, setFromDate] = useState("");
@@ -62,6 +68,37 @@ export default function ReportsView() {
         : t.location.toLowerCase().includes("first") || t.location.toLowerCase().includes("hall")
     );
   }, [tickets, hallFilter]);
+
+  const todayISO = getTodayISO();
+  const filteredAttendance = useMemo(() => {
+    const roster = buildTrackedStaffRoster(users, staffAttendance, staffAttendanceLogs);
+    const logsByDate = new Map<string, typeof staffAttendanceLogs>();
+    for (const log of staffAttendanceLogs) {
+      const arr = logsByDate.get(log.dateISO) || [];
+      arr.push(log);
+      logsByDate.set(log.dateISO, arr);
+    }
+
+    let targetDates: string[];
+    if (fromDate && toDate) {
+      const cappedEnd = toDate > todayISO ? todayISO : toDate;
+      targetDates = enumerateDatesDesc(fromDate, cappedEnd, 62);
+    } else if (fromDate) {
+      targetDates = enumerateDatesDesc(fromDate, todayISO, 62);
+    } else if (toDate) {
+      const cappedEnd = toDate > todayISO ? todayISO : toDate;
+      const monthStart = `${cappedEnd.slice(0, 7)}-01`;
+      targetDates = enumerateDatesDesc(monthStart, cappedEnd, 62);
+    } else {
+      const uniqueDates = new Set<string>([todayISO]);
+      for (const l of staffAttendanceLogs) uniqueDates.add(l.dateISO);
+      targetDates = Array.from(uniqueDates).sort((a, b) => b.localeCompare(a));
+    }
+
+    return targetDates.flatMap((dISO) =>
+      buildConsolidatedDayEntries(logsByDate.get(dISO) || [], dISO, todayISO, roster)
+    );
+  }, [users, staffAttendance, staffAttendanceLogs, fromDate, toDate, todayISO]);
 
   // 6 Summary Metrics
   const grossRent = useMemo(
@@ -133,6 +170,19 @@ export default function ReportsView() {
         String(Math.max(0, r.heldAmount - r.deductionAmount)),
         r.refundMode,
         r.status,
+      ]);
+    } else if (activeTab === "attendance") {
+      headers = ["Date", "Staff Name", "Role", "Punch In", "Punch Out", "Total Hours", "Punches", "Geo Verified", "Status"];
+      rows = filteredAttendance.map((a) => [
+        formatShortDate(a.dateISO),
+        a.name,
+        a.roleTitle,
+        a.checkInTime,
+        a.checkOutTime,
+        a.workedHoursLabel,
+        String(a.punchCount),
+        a.status === "Absent" ? "Absent" : a.geoVerified ? "Verified" : "Off-site",
+        a.status,
       ]);
     } else {
       headers = ["Ticket No", "Title", "Category", "Location", "Priority", "Est. Cost", "Raised By", "Status"];
@@ -575,6 +625,58 @@ export default function ReportsView() {
                   <td data-label="Status" />
                 </tr>
               </tfoot>
+            </table>
+          )}
+
+          {activeTab === "attendance" && (
+            <table data-stack className="w-full text-left text-[13px] min-w-[780px]">
+              <thead className="bg-[#FAF7F2] text-[#5B6474] border-b border-[#EFE4CC]">
+                <tr>
+                  <th className="py-3 px-4">Date</th>
+                  <th className="py-3 px-4">Staff</th>
+                  <th className="py-3 px-4">Punch In</th>
+                  <th className="py-3 px-4">Punch Out</th>
+                  <th className="py-3 px-4">Total Hours</th>
+                  <th className="py-3 px-4">Punches</th>
+                  <th className="py-3 px-4 text-right">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#F1ECE1]">
+                {filteredAttendance.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-8 text-center text-[#5B6474]">
+                      No attendance records match the selected date range.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredAttendance.map((a) => (
+                    <tr key={a.id} className="hover:bg-[#FAF7F2]/60">
+                      <td data-label="Date" className="py-3 px-4 notranslate font-bold text-[#0B2A5B]">
+                        {formatAttendanceDayTitle(a.dateISO, todayISO)}
+                      </td>
+                      <td data-label="Staff" className="py-3 px-4">
+                        <div className="font-bold text-[#0B2A5B]">{a.name}</div>
+                        <div className="text-[11.5px] text-[#5B6474]">{a.roleTitle}</div>
+                      </td>
+                      <td data-label="Punch In" className="py-3 px-4 notranslate font-semibold text-[#14213D]">
+                        {a.checkInTime}
+                      </td>
+                      <td data-label="Punch Out" className="py-3 px-4 notranslate text-[#5B6474]">
+                        {a.checkOutTime}
+                      </td>
+                      <td data-label="Total Hours" className="py-3 px-4 notranslate font-bold text-[#0B2A5B]">
+                        {a.workedHoursLabel}
+                      </td>
+                      <td data-label="Punches" className="py-3 px-4 text-[#5B6474]">
+                        {a.punchCount || "—"}
+                      </td>
+                      <td data-label="Status" className="py-3 px-4 text-right">
+                        <StatusBadge status={a.status} />
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
             </table>
           )}
         </div>

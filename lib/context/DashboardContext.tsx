@@ -19,7 +19,9 @@ import {
   BASE_RENT_PER_FLOOR,
   AC_SURCHARGE_PER_FLOOR,
   DEFAULT_SECURITY_DEPOSIT,
+  getIstTimeLabel,
   getTodayISO,
+  sortAttendancePunchesNewestFirst,
 } from "@/lib/utils/bookings";
 import {
   getBrowserDeviceLabel,
@@ -251,11 +253,7 @@ interface DashboardProviderProps {
 }
 
 function getCurrentTimeLabel() {
-  return new Date().toLocaleTimeString("en-IN", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: true,
-  });
+  return getIstTimeLabel();
 }
 
 function createLocalStore<T>(storageKey: string, initialValue: T) {
@@ -503,23 +501,26 @@ export function DashboardProvider({
       }
       if (Array.isArray(d.staffAttendanceLogs)) {
         setStaffAttendanceLogs(d.staffAttendanceLogs);
-        // Keep myAttendanceStore synced with backend logs for today (handles auto check-out on logout)
+        // Keep myAttendanceStore synced with backend logs for today (first check-in & latest check-out)
         const todayKey = getTodayISO();
-        const myLogsToday = (d.staffAttendanceLogs as StaffAttendanceLogEntry[]).filter(
-          (l) =>
-            l.dateISO === todayKey &&
-            ((l.userId && l.userId.toLowerCase() === userId.toLowerCase()) ||
-              l.staffId === `st-${userId}` ||
-              l.staffId === userId)
+        const myLogsToday = sortAttendancePunchesNewestFirst(
+          (d.staffAttendanceLogs as StaffAttendanceLogEntry[]).filter(
+            (l) =>
+              l.dateISO === todayKey &&
+              ((l.userId && l.userId.toLowerCase() === userId.toLowerCase()) ||
+                l.staffId === `st-${userId}` ||
+                l.staffId === userId)
+          )
         );
         if (myLogsToday.length > 0) {
           const openToday = myLogsToday.find((l) => l.checkOutTime === "—");
           const latestToday = myLogsToday[0];
+          const earliestToday = myLogsToday[myLogsToday.length - 1];
           const activeLog = openToday || latestToday;
           myAttendanceStore.set({
             checkedIn: Boolean(openToday),
-            checkInTime: activeLog.checkInTime,
-            checkOutTime: openToday ? null : activeLog.checkOutTime,
+            checkInTime: earliestToday.checkInTime,
+            checkOutTime: openToday ? null : latestToday.checkOutTime,
             geoVerified: activeLog.geoVerified,
             distanceMeters: activeLog.distanceMeters ?? null,
             latitude: activeLog.latitude ?? null,
@@ -1563,15 +1564,33 @@ export function DashboardProvider({
     async (geo?: GeoCheckPayload, overrideReason?: string) => {
       const now = getCurrentTimeLabel();
       const userObj = users.find((u) => u.userId === userId);
-      const actor = userObj?.name || (role === "admin" ? "Trustee / Admin" : "Centre Manager");
+      const actor =
+        userObj?.name ||
+        userName ||
+        (role === "admin" ? "Trustee / Admin" : "Centre Manager");
+      const actorRoleTitle =
+        userObj?.role || (role === "admin" ? "Trustee / Admin" : "Centre Manager");
       const checkingIn = !myAttendance.checkedIn;
       const todayISO = getTodayISO();
+
+      const existingTodayForMe = sortAttendancePunchesNewestFirst(
+        staffAttendanceLogs.filter(
+          (l) =>
+            l.dateISO === todayISO &&
+            ((l.userId && l.userId.toLowerCase() === userId.toLowerCase()) ||
+              l.staffId === `st-${userId}` ||
+              l.staffId === userId ||
+              l.name.toLowerCase() === actor.toLowerCase())
+        )
+      );
+      const firstCheckInToday =
+        existingTodayForMe[existingTodayForMe.length - 1]?.checkInTime || now;
 
       myAttendanceStore.set((prev) => {
         if (!prev.checkedIn) {
           return {
             checkedIn: true,
-            checkInTime: now,
+            checkInTime: firstCheckInToday,
             checkOutTime: null,
             geoVerified: geo?.withinFence ?? false,
             distanceMeters: geo?.distanceMeters ?? null,
@@ -1581,7 +1600,7 @@ export function DashboardProvider({
         }
         return {
           checkedIn: false,
-          checkInTime: prev.checkInTime,
+          checkInTime: existingTodayForMe[existingTodayForMe.length - 1]?.checkInTime || prev.checkInTime,
           checkOutTime: now,
           geoVerified: geo?.withinFence ?? prev.geoVerified,
           distanceMeters: geo?.distanceMeters ?? prev.distanceMeters,
@@ -1590,7 +1609,7 @@ export function DashboardProvider({
         };
       });
 
-      // Update staffAttendance roster immediately in UI
+      // Update staffAttendance roster immediately in UI (preserving today's earliest check-in)
       setStaffAttendance((prev) => {
         const idx = prev.findIndex(
           (s) => s.name.toLowerCase() === actor.toLowerCase() || s.id === `st-${userId}`
@@ -1599,7 +1618,7 @@ export function DashboardProvider({
           const updated = [...prev];
           updated[idx] = {
             ...updated[idx],
-            checkInTime: checkingIn ? now : updated[idx].checkInTime,
+            checkInTime: checkingIn ? firstCheckInToday : updated[idx].checkInTime,
             checkOutTime: checkingIn ? "—" : now,
             geoVerified: geo?.withinFence ?? updated[idx].geoVerified,
             status: "Present",
@@ -1610,8 +1629,8 @@ export function DashboardProvider({
           {
             id: `st-${userId || Date.now()}`,
             name: actor,
-            roleTitle: role === "admin" ? "Trustee / Admin" : "Centre Manager",
-            checkInTime: checkingIn ? now : "—",
+            roleTitle: actorRoleTitle,
+            checkInTime: checkingIn ? firstCheckInToday : "—",
             checkOutTime: checkingIn ? "—" : now,
             geoVerified: geo?.withinFence ?? false,
             status: "Present",
@@ -1623,7 +1642,7 @@ export function DashboardProvider({
         ];
       });
 
-      // Prepend to staffAttendanceLogs immediately so Admin calendar/logs table displays it
+      // Prepend to staffAttendanceLogs immediately so Admin/Manager views stay synced
       if (checkingIn) {
         setStaffAttendanceLogs((prev) => [
           {
@@ -1632,7 +1651,7 @@ export function DashboardProvider({
             userId,
             dateISO: todayISO,
             name: actor,
-            roleTitle: role === "admin" ? "Trustee / Admin" : "Centre Manager",
+            roleTitle: actorRoleTitle,
             checkInTime: now,
             checkOutTime: "—",
             geoVerified: geo?.withinFence ?? false,
@@ -1640,15 +1659,19 @@ export function DashboardProvider({
             latitude: geo?.latitude ?? null,
             longitude: geo?.longitude ?? null,
             status: "Present",
+            createdAt: new Date().toISOString(),
           },
           ...prev,
         ]);
       } else {
         setStaffAttendanceLogs((prev) =>
           prev.map((log) =>
-            log.name.toLowerCase() === actor.toLowerCase() &&
             log.dateISO === todayISO &&
-            log.checkOutTime === "—"
+            log.checkOutTime === "—" &&
+            ((log.userId && log.userId.toLowerCase() === userId.toLowerCase()) ||
+              log.staffId === `st-${userId}` ||
+              log.staffId === userId ||
+              log.name.toLowerCase() === actor.toLowerCase())
               ? { ...log, checkOutTime: now }
               : log
           )
@@ -1685,14 +1708,16 @@ export function DashboardProvider({
             overrideReason,
           }),
         });
-        if (res.ok) {
-          void refreshBootstrap();
+        if (!res.ok) {
+          const errPayload = await res.json().catch(() => null);
+          if (errPayload?.message) setWriteError(errPayload.message);
         }
+        await refreshBootstrap();
       } catch (err) {
         console.error("Attendance API sync error:", err);
       }
     },
-    [myAttendance.checkedIn, role, userId, users, addAdminAlert, refreshBootstrap]
+    [myAttendance.checkedIn, role, userId, userName, users, staffAttendanceLogs, addAdminAlert, refreshBootstrap]
   );
 
   const decideApproval = useCallback(

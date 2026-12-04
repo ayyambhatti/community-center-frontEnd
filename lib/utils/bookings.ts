@@ -53,13 +53,56 @@ export const TIMING_PRESETS = [
   "4:00 PM – 8:00 PM",
 ] as const;
 
-/** Returns today's date formatted as YYYY-MM-DD in local time. */
+/** Returns today's date formatted as YYYY-MM-DD in IST (Asia/Kolkata). */
 export function getTodayISO(): string {
-  const d = new Date();
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  return new Date().toLocaleDateString("en-CA", {
+    timeZone: "Asia/Kolkata",
+  });
+}
+
+/** Returns current time formatted as "hh:mm am/pm" in IST (Asia/Kolkata). */
+export function getIstTimeLabel(date: Date = new Date()): string {
+  return date.toLocaleTimeString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  });
+}
+
+/** Parses "06:19 pm" / "10:05 AM" into minutes since midnight for chronological sorting. */
+export function parseTimeLabelToMinutes(label?: string | null): number | null {
+  if (!label) return null;
+  const m = label.trim().match(/^(\d{1,2}):(\d{2})\s*(am|pm)$/i);
+  if (!m) return null;
+  let hour = Number(m[1]);
+  const minute = Number(m[2]);
+  const meridiem = m[3].toLowerCase();
+  if (hour === 12) {
+    hour = meridiem === "am" ? 0 : 12;
+  } else if (meridiem === "pm") {
+    hour += 12;
+  }
+  return hour * 60 + minute;
+}
+
+/** Sorts a day's attendance punches newest-first using createdAt, falling back to checkInTime. */
+export function sortAttendancePunchesNewestFirst<
+  T extends { createdAt?: string; checkInTime: string; id?: string }
+>(punches: T[]): T[] {
+  return [...punches].sort((a, b) => {
+    const tA = a.createdAt ? Date.parse(a.createdAt) : NaN;
+    const tB = b.createdAt ? Date.parse(b.createdAt) : NaN;
+    if (Number.isFinite(tA) && Number.isFinite(tB) && tA !== tB) {
+      return tB - tA;
+    }
+    const mA = parseTimeLabelToMinutes(a.checkInTime);
+    const mB = parseTimeLabelToMinutes(b.checkInTime);
+    if (mA !== null && mB !== null && mA !== mB) {
+      return mB - mA;
+    }
+    return 0;
+  });
 }
 
 export const REFERENCE_TODAY_ISO = getTodayISO();

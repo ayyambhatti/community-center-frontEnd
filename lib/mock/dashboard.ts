@@ -237,6 +237,9 @@ export interface StaffAttendanceLogEntry {
   latitude?: number | null;
   longitude?: number | null;
   status: "Present" | "Late" | "Absent";
+  approvalStatus?: "Approved" | "Pending" | "Rejected";
+  overrideReason?: string;
+  createdAt?: string;
 }
 
 export interface ApprovalItem {
