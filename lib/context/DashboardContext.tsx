@@ -718,13 +718,6 @@ export function DashboardProvider({
       }
     };
 
-    const handleSwMessage = (event: MessageEvent) => {
-      if (event?.data?.type === "PING_LOCATION_REQUESTED") {
-        window.dispatchEvent(new CustomEvent("valibhoy:request-geofence-check"));
-        void pingSession({ force: true });
-      }
-    };
-
     const handleVisible = () => {
       if (document.visibilityState === "visible") {
         void pingSession();
@@ -732,20 +725,14 @@ export function DashboardProvider({
     };
 
     const initial = window.setTimeout(() => void pingSession(), 600);
-    const heartbeat = window.setInterval(() => void pingSession(), 25000);
+    const heartbeat = window.setInterval(() => void pingSession(), 15000);
     window.addEventListener("valibhoy:geofence-coords", handleGuardCoords);
     document.addEventListener("visibilitychange", handleVisible);
-    if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.addEventListener("message", handleSwMessage);
-    }
     return () => {
       window.clearTimeout(initial);
       window.clearInterval(heartbeat);
       window.removeEventListener("valibhoy:geofence-coords", handleGuardCoords);
       document.removeEventListener("visibilitychange", handleVisible);
-      if ("serviceWorker" in navigator) {
-        navigator.serviceWorker.removeEventListener("message", handleSwMessage);
-      }
     };
   }, [userId]);
 

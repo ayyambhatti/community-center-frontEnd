@@ -355,7 +355,6 @@ export interface SessionLocationPingResult {
   lastSeenAt?: string | null;
   lastSeenSecondsAgo?: number | null;
   outOfPremisesSince?: string | null;
-  pushSentCount?: number;
   message?: string;
   error?: string;
 }

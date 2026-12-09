@@ -119,25 +119,40 @@ export function formatPingResultMessage(
     res.distanceMeters !== null && res.distanceMeters !== undefined
       ? formatDistanceMeters(res.distanceMeters)
       : null;
+  const coordsText =
+    res.latitude !== null &&
+    res.latitude !== undefined &&
+    res.longitude !== null &&
+    res.longitude !== undefined
+      ? `${Number(res.latitude).toFixed(5)}, ${Number(res.longitude).toFixed(5)}`
+      : null;
   const ageSec = res.lastSeenSecondsAgo ?? null;
+  const isStaleClosed = ageSec !== null && ageSec >= 180;
+  const timeText = res.lastSeenAt
+    ? new Date(res.lastSeenAt).toLocaleTimeString("en-IN", {
+        timeZone: "Asia/Kolkata",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: true,
+      })
+    : null;
   const ageText =
     ageSec === null
       ? ""
       : ageSec < 60
-        ? "last ping just now"
+        ? "live just now"
         : ageSec < 3600
-          ? `last ping ${Math.floor(ageSec / 60)}m ago`
-          : `last ping ${Math.floor(ageSec / 3600)}h ago`;
-  const pushNote =
-    (res.pushSentCount || 0) > 0
-      ? " · Push ping sent to open/notify browser"
-      : " · Live check queued for open browser";
+          ? `${Math.floor(ageSec / 60)}m ago`
+          : `${Math.floor(ageSec / 3600)}h ago`;
+  const recLabel = timeText ? `Last GPS at ${timeText}${ageText ? ` (${ageText})` : ""}` : ageText;
+  const staleNote = isStaleClosed ? " · Browser inactive/closed since then" : "";
+
   if (res.insidePremises === true) {
-    return `${fallbackName} is INSIDE premises${distText ? ` (${distText} from centre)` : ""}${ageText ? ` · ${ageText}` : ""}${pushNote}.`;
+    return `${fallbackName} is INSIDE premises${distText ? ` (${distText} from centre)` : ""}${coordsText ? ` · ${coordsText}` : ""}${recLabel ? ` · ${recLabel}` : ""}${staleNote}.`;
   }
   if (res.insidePremises === false) {
-    return `${fallbackName} is OUTSIDE premises${distText ? ` (${distText} from centre)` : ""}${ageText ? ` · ${ageText}` : ""}${pushNote}.`;
+    return `${fallbackName} is OUTSIDE premises${distText ? ` (${distText} from centre)` : ""}${coordsText ? ` · ${coordsText}` : ""}${recLabel ? ` · ${recLabel}` : ""}${staleNote}.`;
   }
-  return `${fallbackName} has GPS not granted on active session${ageText ? ` (${ageText})` : ""}${pushNote}.`;
+  return `${fallbackName} has no GPS coordinates recorded${recLabel ? ` · ${recLabel}` : ""}${staleNote}.`;
 }
 

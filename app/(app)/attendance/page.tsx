@@ -193,9 +193,29 @@ function LivePingBanner({
             : "bg-amber-50 border-amber-200 text-amber-900"
       }`}
     >
-      <span className="font-semibold">
-        {formatPingResultMessage(banner.result, banner.name)}
-      </span>
+      <div className="min-w-0 space-y-0.5">
+        <div className="font-semibold">
+          {formatPingResultMessage(banner.result, banner.name)}
+        </div>
+        {banner.result.latitude !== null &&
+          banner.result.latitude !== undefined &&
+          banner.result.longitude !== null &&
+          banner.result.longitude !== undefined && (
+            <a
+              href={`https://maps.google.com/?q=${banner.result.latitude},${banner.result.longitude}`}
+              target="_blank"
+              rel="noreferrer"
+              className="notranslate inline-flex items-center gap-1 text-[11.5px] font-mono font-bold text-[#2563EB] hover:underline"
+            >
+              <MapPin className="w-3 h-3" />
+              <span>
+                Lat {Number(banner.result.latitude).toFixed(5)}, Lon{" "}
+                {Number(banner.result.longitude).toFixed(5)}
+              </span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          )}
+      </div>
       <div className="flex items-center gap-2 shrink-0">
         {banner.result.ok &&
           !banner.result.autoClosedNow &&
