@@ -229,7 +229,8 @@ export default function ApprovalDetailModal({
 
     let cancelled = false;
     setLoadingBookingSlip(true);
-    fetch(`/api/bookings/${encodeURIComponent(linkedBooking.receiptNo)}/slip`, {
+    const slipLookupKey = linkedBooking.id || linkedBooking.receiptNo;
+    fetch(`/api/bookings/${encodeURIComponent(slipLookupKey)}/slip`, {
       cache: "no-store",
     })
       .then((res) => (res.ok ? res.json() : null))
@@ -238,7 +239,7 @@ export default function ApprovalDetailModal({
         const s = data?.slip;
         if (s && typeof s.dataUrl === "string" && s.dataUrl.startsWith("data:image/")) {
           setBookingSlip({
-            id: `slip-${linkedBooking.receiptNo}`,
+            id: `slip-${linkedBooking.id || linkedBooking.receiptNo}`,
             name: s.name || "Physical Booking Slip",
             dataUrl: s.dataUrl,
             sizeKb: Number(s.sizeKb || 0),
@@ -257,7 +258,7 @@ export default function ApprovalDetailModal({
     return () => {
       cancelled = true;
     };
-  }, [linkedBooking?.receiptNo, linkedBooking?.hasBookingSlip, linkedBooking?.slipPhoto?.dataUrl]);
+  }, [linkedBooking?.id, linkedBooking?.receiptNo, linkedBooking?.hasBookingSlip, linkedBooking?.bookingSlipName, linkedBooking?.bookingSlipSizeKb, linkedBooking?.slipPhoto?.dataUrl]);
 
   if (!item || typeof document === "undefined") return null;
 

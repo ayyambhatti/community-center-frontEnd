@@ -143,7 +143,8 @@ function BookingDetailsInner({ booking }: { booking: BookingRecord }) {
     }
     let cancelled = false;
     setLoadingSlip(true);
-    fetch(`/api/bookings/${encodeURIComponent(booking.receiptNo)}/slip`, { cache: "no-store" })
+    const slipLookupKey = booking.id || booking.receiptNo;
+    fetch(`/api/bookings/${encodeURIComponent(slipLookupKey)}/slip`, { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (cancelled) return;
@@ -163,7 +164,7 @@ function BookingDetailsInner({ booking }: { booking: BookingRecord }) {
     return () => {
       cancelled = true;
     };
-  }, [booking.receiptNo, booking.hasBookingSlip, booking.slipPhoto]);
+  }, [booking.id, booking.receiptNo, booking.hasBookingSlip, booking.bookingSlipName, booking.bookingSlipSizeKb, booking.slipPhoto]);
 
   const bookingPayments = useMemo(
     () => payments.filter((p) => p.bookingReceiptNo === booking.receiptNo || p.bookingId === booking.id),

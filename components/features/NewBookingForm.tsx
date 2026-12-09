@@ -216,9 +216,10 @@ export default function NewBookingForm({
   const dateTimeSectionRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    if (!editBooking?.receiptNo || !editBooking.hasBookingSlip) return;
+    const lookupKey = editBooking?.id || editBooking?.receiptNo;
+    if (!lookupKey || !editBooking?.hasBookingSlip) return;
     let active = true;
-    fetch(`/api/bookings/${encodeURIComponent(editBooking.receiptNo)}/slip`)
+    fetch(`/api/bookings/${encodeURIComponent(lookupKey)}/slip`, { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (active && data?.slip?.dataUrl) {
@@ -229,7 +230,7 @@ export default function NewBookingForm({
     return () => {
       active = false;
     };
-  }, [editBooking?.receiptNo, editBooking?.hasBookingSlip]);
+  }, [editBooking?.id, editBooking?.receiptNo, editBooking?.hasBookingSlip, editBooking?.bookingSlipName, editBooking?.bookingSlipSizeKb]);
 
   // Once live bookings hydrate, move untouched default start date off any newly loaded conflicts
   useEffect(() => {
