@@ -47,6 +47,7 @@ import {
   PaymentMode,
   PaymentRecord,
   RolePermissionItem,
+  SessionLocationPingResult,
   StaffAttendanceLogEntry,
   StaffAttendanceRecord,
   SystemUser,
@@ -163,6 +164,7 @@ interface DashboardContextType {
     updates: Partial<Omit<BookingRecord, "id" | "receiptNo">>
   ) => Promise<BookingRecord | null>;
   cancelBooking: (bookingId: string, reason?: string) => void;
+  deleteBooking: (bookingId: string) => Promise<{ ok: boolean; message?: string }>;
   updateBookingStatus: (bookingId: string, status: BookingStatus) => void;
   addApplicant: (applicant: Omit<ApplicantRecord, "id">) => ApplicantRecord;
   updateApplicant: (
@@ -234,6 +236,7 @@ interface DashboardContextType {
   resetSystemSettings: () => Promise<boolean>;
   resetTestData: () => Promise<{ ok: boolean; error?: string; totalDeleted?: number }>;
   refreshSessions: () => Promise<void>;
+  pingSessionLocation: (targetId: string) => Promise<SessionLocationPingResult>;
   revokeSession: (sessionId: string) => Promise<{ ok: boolean; error?: string }>;
   revokeOtherSessions: () => Promise<{ ok: boolean; revokedCount?: number; error?: string }>;
   updateRolePermission: (
@@ -584,27 +587,73 @@ export function DashboardProvider({
 
   // Keep active session telemetry (Device ID, Browser, IP, granted GPS, last_seen_at) up to date
   useEffect(() => {
-    const pingSession = async () => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    let lastPingSentAt = 0;
+    let lastOutFlag: boolean | null = null;
+    let latestGuardCoords: {
+      latitude: number;
+      longitude: number;
+      outOfPremises: boolean;
+      outSinceMs: number | null;
+      ts: number;
+    } | null = null;
+
+    const pingSession = async (
+      override?: {
+        latitude?: number | null;
+        longitude?: number | null;
+        outOfPremises?: boolean;
+        outSinceMs?: number | null;
+        force?: boolean;
+      }
+    ) => {
+      if (
+        !override?.force &&
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden"
+      ) {
+        return;
+      }
+      lastPingSentAt = Date.now();
       try {
         const deviceId = getOrCreateDeviceId();
         const deviceLabel = getBrowserDeviceLabel();
-        const coords = await tryGetGrantedCoordinates();
-        let storedOutSince: number | null = null;
-        try {
-          const rawOut = window.localStorage.getItem(getGeofenceOutStorageKey(userId));
-          const parsedOut = rawOut ? Number(rawOut) : NaN;
-          if (Number.isFinite(parsedOut) && parsedOut > 0) storedOutSince = parsedOut;
-        } catch {
-          // Ignore storage error
+        const freshGuardCoords =
+          latestGuardCoords && Date.now() - latestGuardCoords.ts < 45000
+            ? latestGuardCoords
+            : null;
+        let coords: { latitude: number; longitude: number } | null =
+          override?.latitude != null && override?.longitude != null
+            ? { latitude: override.latitude, longitude: override.longitude }
+            : freshGuardCoords
+              ? { latitude: freshGuardCoords.latitude, longitude: freshGuardCoords.longitude }
+              : null;
+        if (!coords) {
+          coords = await tryGetGrantedCoordinates(Boolean(override?.force));
         }
+
+        let storedOutSince: number | null =
+          override?.outSinceMs ?? freshGuardCoords?.outSinceMs ?? null;
+        if (!storedOutSince) {
+          try {
+            const rawOut = window.localStorage.getItem(getGeofenceOutStorageKey(userId));
+            const parsedOut = rawOut ? Number(rawOut) : NaN;
+            if (Number.isFinite(parsedOut) && parsedOut > 0) storedOutSince = parsedOut;
+          } catch {
+            // Ignore storage error
+          }
+        }
+        const outOfPremisesFlag =
+          override?.outOfPremises ?? freshGuardCoords?.outOfPremises ?? Boolean(storedOutSince);
+        lastOutFlag = outOfPremisesFlag;
+
         const res = await fetch("/api/auth/ping-session", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             deviceId,
             deviceLabel,
-            ...(storedOutSince ? { outOfPremises: true, outSinceMs: storedOutSince } : {}),
+            ...(outOfPremisesFlag ? { outOfPremises: true } : {}),
+            ...(storedOutSince ? { outSinceMs: storedOutSince } : {}),
             ...(coords ? { latitude: coords.latitude, longitude: coords.longitude } : {}),
           }),
         });
@@ -625,17 +674,78 @@ export function DashboardProvider({
           window.location.href = isGeoTimeout
             ? "/login?reason=geofence_timeout"
             : "/login?reason=session_revoked";
+          return;
+        }
+        if (res.ok) {
+          const payload = await res.json().catch(() => null);
+          if (payload?.pingRequested && !coords && !override?.force) {
+            window.dispatchEvent(new CustomEvent("valibhoy:request-geofence-check"));
+            void pingSession({ force: true });
+          }
         }
       } catch {
         // Non-blocking heartbeat
       }
     };
 
-    const initial = window.setTimeout(pingSession, 600);
-    const heartbeat = window.setInterval(pingSession, 60000);
+    const handleGuardCoords = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        latitude?: number | null;
+        longitude?: number | null;
+        outOfPremises?: boolean;
+        outSinceMs?: number | null;
+      }>)?.detail;
+      if (!detail) return;
+      if (detail.latitude != null && detail.longitude != null) {
+        latestGuardCoords = {
+          latitude: detail.latitude,
+          longitude: detail.longitude,
+          outOfPremises: Boolean(detail.outOfPremises),
+          outSinceMs: detail.outSinceMs ?? null,
+          ts: Date.now(),
+        };
+      }
+      const nextOut = Boolean(detail.outOfPremises);
+      const flippedState = lastOutFlag !== null && lastOutFlag !== nextOut;
+      if (flippedState || Date.now() - lastPingSentAt >= 20000) {
+        void pingSession({
+          latitude: detail.latitude,
+          longitude: detail.longitude,
+          outOfPremises: nextOut,
+          outSinceMs: detail.outSinceMs ?? null,
+          force: flippedState,
+        });
+      }
+    };
+
+    const handleSwMessage = (event: MessageEvent) => {
+      if (event?.data?.type === "PING_LOCATION_REQUESTED") {
+        window.dispatchEvent(new CustomEvent("valibhoy:request-geofence-check"));
+        void pingSession({ force: true });
+      }
+    };
+
+    const handleVisible = () => {
+      if (document.visibilityState === "visible") {
+        void pingSession();
+      }
+    };
+
+    const initial = window.setTimeout(() => void pingSession(), 600);
+    const heartbeat = window.setInterval(() => void pingSession(), 25000);
+    window.addEventListener("valibhoy:geofence-coords", handleGuardCoords);
+    document.addEventListener("visibilitychange", handleVisible);
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.addEventListener("message", handleSwMessage);
+    }
     return () => {
       window.clearTimeout(initial);
       window.clearInterval(heartbeat);
+      window.removeEventListener("valibhoy:geofence-coords", handleGuardCoords);
+      document.removeEventListener("visibilitychange", handleVisible);
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.removeEventListener("message", handleSwMessage);
+      }
     };
   }, [userId]);
 
@@ -939,6 +1049,64 @@ export function DashboardProvider({
         });
     },
     [bookings, role, appendLog, refreshBootstrap]
+  );
+
+  const deleteBooking = useCallback(
+    async (bookingId: string): Promise<{ ok: boolean; message?: string }> => {
+      if (role !== "admin") {
+        const msg = "Only Admin can permanently delete booking entries.";
+        setWriteError(msg);
+        return { ok: false, message: msg };
+      }
+      setWriteError(null);
+      const target = bookings.find(
+        (b) => b.id === bookingId || b.receiptNo === bookingId
+      );
+      const lookupId = target?.id || bookingId;
+
+      try {
+        const res = await fetch(`/api/bookings/${encodeURIComponent(lookupId)}`, {
+          method: "DELETE",
+        });
+        const payload = await res.json().catch(() => null);
+        if (!res.ok) {
+          const msg =
+            payload?.message || `Could not delete booking permanently (HTTP ${res.status}).`;
+          setWriteError(msg);
+          return { ok: false, message: msg };
+        }
+
+        const deletedId = payload?.deletedId || target?.id;
+        const deletedReceipt = payload?.deletedReceiptNo || target?.receiptNo;
+
+        setBookings((prev) =>
+          prev.filter((b) => b.id !== deletedId && b.receiptNo !== deletedReceipt)
+        );
+        if (deletedId || deletedReceipt) {
+          setPayments((prev) =>
+            prev.filter(
+              (p) => p.bookingId !== deletedId && p.bookingReceiptNo !== deletedReceipt
+            )
+          );
+        }
+        if (deletedReceipt) {
+          setRefunds((prev) =>
+            prev.filter((r) => r.bookingReceiptNo !== deletedReceipt)
+          );
+          setApprovals((prev) =>
+            prev.filter((a) => a.referenceNo !== deletedReceipt)
+          );
+        }
+
+        await refreshBootstrap();
+        return { ok: true, message: payload?.message };
+      } catch {
+        const msg = "Network error while permanently deleting booking.";
+        setWriteError(msg);
+        return { ok: false, message: msg };
+      }
+    },
+    [bookings, role, refreshBootstrap]
   );
 
   const updateBookingStatus = useCallback(
@@ -1700,7 +1868,7 @@ export function DashboardProvider({
               log.staffId === `st-${userId}` ||
               log.staffId === userId ||
               log.name.toLowerCase() === actor.toLowerCase())
-              ? { ...log, checkOutTime: now }
+              ? { ...log, checkOutTime: now, checkOutReason: "manual" }
               : log
           )
         );
@@ -2193,6 +2361,7 @@ export function DashboardProvider({
         } else {
           await refreshSessions();
         }
+        void refreshBootstrap();
         return { ok: true };
       } catch {
         const msg = "Network error signing out session.";
@@ -2200,7 +2369,41 @@ export function DashboardProvider({
         return { ok: false, error: msg };
       }
     },
-    [refreshSessions]
+    [refreshSessions, refreshBootstrap]
+  );
+
+  const pingSessionLocation = useCallback(
+    async (targetId: string): Promise<SessionLocationPingResult> => {
+      if (role !== "admin") {
+        return { ok: false, error: "Only Admin can ping user locations." };
+      }
+      try {
+        const res = await fetch(`/api/sessions/${encodeURIComponent(targetId)}/ping-location`, {
+          method: "POST",
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          return {
+            ok: false,
+            error: data?.message || `Could not ping location (HTTP ${res.status}).`,
+          };
+        }
+        if (Array.isArray(data?.sessions)) {
+          setSessions(data.sessions);
+        }
+        if (data?.autoClosedNow) {
+          void refreshBootstrap();
+        } else if (data?.status && data.status !== "no_session") {
+          window.setTimeout(() => {
+            void refreshSessions();
+          }, 3500);
+        }
+        return { ok: true, ...data };
+      } catch {
+        return { ok: false, error: "Network error checking user location." };
+      }
+    },
+    [role, refreshBootstrap, refreshSessions]
   );
 
   const revokeOtherSessions = useCallback(async (): Promise<{
@@ -2340,6 +2543,7 @@ export function DashboardProvider({
         addBooking,
         updateBooking,
         cancelBooking,
+        deleteBooking,
         updateBookingStatus,
         addApplicant,
         updateApplicant,
@@ -2367,6 +2571,7 @@ export function DashboardProvider({
         resetSystemSettings,
         resetTestData,
         refreshSessions,
+        pingSessionLocation,
         revokeSession,
         revokeOtherSessions,
         updateRolePermission,

@@ -136,6 +136,19 @@ export default function GeofenceSessionGuard() {
         return;
       }
 
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("valibhoy:geofence-coords", {
+            detail: {
+              latitude: coords?.latitude ?? null,
+              longitude: coords?.longitude ?? null,
+              outOfPremises: true,
+              outSinceMs: outSince,
+            },
+          })
+        );
+      }
+
       setOutState({
         outSince,
         kind,
@@ -167,6 +180,18 @@ export default function GeofenceSessionGuard() {
       const dist = calculateDistanceMeters(lat, lon, targetLat, targetLon);
       if (isWithinGeofence(dist, radiusMeters)) {
         markInside();
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(
+            new CustomEvent("valibhoy:geofence-coords", {
+              detail: {
+                latitude: lat,
+                longitude: lon,
+                outOfPremises: false,
+                outSinceMs: null,
+              },
+            })
+          );
+        }
       } else {
         markOutside("outside", dist, { latitude: lat, longitude: lon });
       }
@@ -280,8 +305,13 @@ export default function GeofenceSessionGuard() {
       }
     };
 
+    const handleForceCheck = () => {
+      checkLocationOnce(false);
+    };
+
     document.addEventListener("visibilitychange", handleVisibilityOrFocus);
     window.addEventListener("focus", handleVisibilityOrFocus);
+    window.addEventListener("valibhoy:request-geofence-check", handleForceCheck);
 
     return () => {
       if (watchId !== null && "geolocation" in navigator) {
@@ -290,6 +320,7 @@ export default function GeofenceSessionGuard() {
       window.clearInterval(pollInterval);
       document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
       window.removeEventListener("focus", handleVisibilityOrFocus);
+      window.removeEventListener("valibhoy:request-geofence-check", handleForceCheck);
     };
   }, [
     checkLocationOnce,

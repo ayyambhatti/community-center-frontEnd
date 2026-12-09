@@ -24,10 +24,11 @@ import {
   Calendar,
 } from "lucide-react";
 import { useDashboard } from "@/lib/context/DashboardContext";
-import { type StaffAttendanceLogEntry } from "@/lib/mock/dashboard";
+import { type SessionLocationPingResult, type StaffAttendanceLogEntry } from "@/lib/mock/dashboard";
 import PageShell from "@/components/common/PageShell";
 import StatusBadge from "@/components/common/StatusBadge";
 import AttendanceHistorySection, {
+  CheckOutReasonBadge,
   enumerateDatesDesc,
   formatAttendanceDayTitle,
   shiftDateISO,
@@ -38,6 +39,7 @@ import {
   calculateDayWorkedMinutes,
   type DailyAttendanceEntry,
   formatWorkedDuration,
+  getCheckOutReasonMeta,
   matchesRosterPerson,
   type RosterPerson,
 } from "@/lib/utils/attendance";
@@ -53,6 +55,7 @@ import {
   calculateBearingRadians,
   calculateDistanceMeters,
   formatDistanceMeters,
+  formatPingResultMessage,
   isWithinGeofence,
 } from "@/lib/utils/geofence";
 
@@ -143,13 +146,14 @@ function readBrowserGeolocation(
 
 function exportAttendanceCsv(rows: DailyAttendanceEntry[]) {
   const csvRows = [
-    ["Date", "Staff Name", "Role", "Punch In", "Punch Out", "Total Hours", "Punches", "Geo Verified", "Latitude", "Longitude", "Status"],
+    ["Date", "Staff Name", "Role", "Punch In", "Punch Out", "Punch Out Reason", "Total Hours", "Punches", "Geo Verified", "Latitude", "Longitude", "Status"],
     ...rows.map((r) => [
       formatShortDate(r.dateISO),
       r.name,
       r.roleTitle,
       r.checkInTime,
       r.checkOutTime,
+      getCheckOutReasonMeta(r)?.label || "",
       r.workedHoursLabel,
       String(r.punchCount),
       r.status === "Absent" ? "Absent" : r.geoVerified ? "Verified" : "No",
@@ -170,6 +174,55 @@ function exportAttendanceCsv(rows: DailyAttendanceEntry[]) {
   URL.revokeObjectURL(url);
 }
 
+function LivePingBanner({
+  banner,
+  onSignOut,
+  onDismiss,
+}: {
+  banner: { key: string; name: string; result: SessionLocationPingResult };
+  onSignOut: (sid: string, key: string, name: string) => void;
+  onDismiss: () => void;
+}) {
+  return (
+    <div
+      className={`rounded-xl border px-3.5 py-2.5 text-[12px] flex flex-wrap items-center justify-between gap-2 ${
+        banner.result.autoClosedNow || banner.result.insidePremises === true
+          ? "bg-[#ECFDF5] border-[#BBF7D0] text-[#15803D]"
+          : banner.result.insidePremises === false
+            ? "bg-red-50 border-red-200 text-[#C62828]"
+            : "bg-amber-50 border-amber-200 text-amber-900"
+      }`}
+    >
+      <span className="font-semibold">
+        {formatPingResultMessage(banner.result, banner.name)}
+      </span>
+      <div className="flex items-center gap-2 shrink-0">
+        {banner.result.ok &&
+          !banner.result.autoClosedNow &&
+          banner.result.sessionId && (
+            <button
+              type="button"
+              onClick={() =>
+                onSignOut(banner.result.sessionId as string, banner.key, banner.name)
+              }
+              className="px-2.5 py-1 rounded-lg bg-[#991B1B] text-white text-[11px] font-bold cursor-pointer"
+            >
+              Sign Out &amp; Close Punch
+            </button>
+          )}
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="Dismiss location check"
+          className="p-1 rounded hover:bg-black/5 cursor-pointer"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function AttendancePage() {
   const {
     role,
@@ -184,6 +237,8 @@ export default function AttendancePage() {
     addAdminAlert,
     systemSettings,
     hasPermission,
+    pingSessionLocation,
+    revokeSession,
   } = useDashboard();
   const isAdmin = role === "admin";
   const canPunchAttendance = hasPermission("Attendance", "canCreate");
@@ -213,6 +268,42 @@ export default function AttendancePage() {
   });
   const [isVerifyingAction, setIsVerifyingAction] = useState(false);
   const [geoDialog, setGeoDialog] = useState<GeoDialogState | null>(null);
+  const [pingBusyKey, setPingBusyKey] = useState<string | null>(null);
+  const [livePingBanner, setLivePingBanner] = useState<{
+    key: string;
+    name: string;
+    result: SessionLocationPingResult;
+  } | null>(null);
+
+  const handleSignOutFromPingBanner = useCallback(
+    async (sid: string, key: string, name: string) => {
+      const res = await revokeSession(sid);
+      if (res.ok) {
+        setLivePingBanner({
+          key,
+          name,
+          result: {
+            ok: true,
+            autoClosedNow: true,
+            message: `Signed out ${name}'s session & closed their open punch.`,
+          },
+        });
+      }
+    },
+    [revokeSession]
+  );
+
+  const handlePingStaffLocation = useCallback(
+    async (person: RosterPerson) => {
+      const target = person.userId || person.staffId;
+      if (!target || pingBusyKey) return;
+      setPingBusyKey(person.key);
+      const result = await pingSessionLocation(target);
+      setPingBusyKey(null);
+      setLivePingBanner({ key: person.key, name: person.name, result });
+    },
+    [pingBusyKey, pingSessionLocation]
+  );
 
   // Admin calendar & search filters
   const [filterMode, setFilterMode] = useState<AttendanceFilterMode>("date");
@@ -855,8 +946,9 @@ export default function AttendancePage() {
             <div className="font-bold">Today&apos;s Punches ({myTodayPunches.length})</div>
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-[#5B6474]">
               {myTodayPunches.map((p, idx) => (
-                <span key={p.id} className="notranslate">
+                <span key={p.id} className="notranslate inline-flex flex-wrap items-center gap-1">
                   #{idx + 1}: {p.checkInTime} – {p.checkOutTime}
+                  <CheckOutReasonBadge punch={p} />
                 </span>
               ))}
             </div>
@@ -1263,58 +1355,90 @@ export default function AttendancePage() {
                 </span>
               </div>
 
+              {livePingBanner && (
+                <div className="mx-4 sm:mx-5 mt-3">
+                  <LivePingBanner
+                    banner={livePingBanner}
+                    onSignOut={(sid, key, name) => void handleSignOutFromPingBanner(sid, key, name)}
+                    onDismiss={() => setLivePingBanner(null)}
+                  />
+                </div>
+              )}
+
               {adminStaffDirectory.length === 0 ? (
                 <div className="p-8 text-center text-[13.5px] text-[#5B6474]">
                   No staff members match the active search or status filter.
                 </div>
               ) : (
                 <div className="divide-y divide-[#F1ECE1]">
-                  {adminStaffDirectory.map((item) => (
-                    <button
-                      key={item.person.key}
-                      type="button"
-                      onClick={() => setSelectedHistoryPerson(item.person)}
-                      className="w-full text-left px-4 sm:px-5 py-3.5 hover:bg-[#FAF7F2]/80 transition-colors cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-bold text-[#0B2A5B] text-[14.5px]">
-                            {item.person.name}
-                          </span>
-                          <StatusBadge status={item.currentStatus} />
-                          {item.punchCount > 1 && (
-                            <span className="px-1.5 py-0.5 rounded bg-[#FAF5EB] border border-[#EFE4CC] text-[10.5px] font-semibold text-[#0B2A5B]">
-                              {item.punchCount} punches
+                  {adminStaffDirectory.map((item) => {
+                    const isLivePunch = item.currentStatus !== "Absent" && item.checkOutTime === "—";
+                    return (
+                      <div
+                        key={item.person.key}
+                        className="w-full px-4 sm:px-5 py-3.5 hover:bg-[#FAF7F2]/80 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setSelectedHistoryPerson(item.person)}
+                          className="min-w-0 flex-1 text-left space-y-1 cursor-pointer"
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-bold text-[#0B2A5B] text-[14.5px]">
+                              {item.person.name}
                             </span>
-                          )}
-                        </div>
-                        <div className="text-[12px] text-[#5B6474] flex flex-wrap items-center gap-x-3 gap-y-0.5">
-                          <span>{item.person.roleTitle}</span>
-                          <span className="notranslate">
-                            In: <strong className="text-[#14213D]">{item.checkInTime}</strong> · Out:{" "}
-                            <strong className="text-[#14213D]">{item.checkOutTime}</strong>
-                          </span>
-                          <span className="notranslate inline-flex items-center gap-1 font-semibold text-[#0B2A5B]">
-                            <Clock className="w-3 h-3 text-[#C9971C]" />
-                            <span>{item.workedHoursLabel}</span>
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
-                        <div className="text-left sm:text-right">
-                          <div className="text-[11px] text-[#5B6474]">{periodLabel}</div>
-                          <div className="notranslate text-[12.5px] font-bold text-[#0B2A5B]">
-                            {item.presentDays}/{item.totalDays} days · {item.periodHoursLabel}
+                            <StatusBadge status={item.currentStatus} />
+                            {item.punchCount > 1 && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#FAF5EB] border border-[#EFE4CC] text-[10.5px] font-semibold text-[#0B2A5B]">
+                                {item.punchCount} punches
+                              </span>
+                            )}
                           </div>
+                          <div className="text-[12px] text-[#5B6474] flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                            <span>{item.person.roleTitle}</span>
+                            <span className="notranslate">
+                              In: <strong className="text-[#14213D]">{item.checkInTime}</strong> · Out:{" "}
+                              <strong className="text-[#14213D]">{item.checkOutTime}</strong>
+                            </span>
+                            <span className="notranslate inline-flex items-center gap-1 font-semibold text-[#0B2A5B]">
+                              <Clock className="w-3 h-3 text-[#C9971C]" />
+                              <span>{item.workedHoursLabel}</span>
+                            </span>
+                          </div>
+                        </button>
+
+                        <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+                          <div className="text-left sm:text-right mr-1">
+                            <div className="text-[11px] text-[#5B6474]">{periodLabel}</div>
+                            <div className="notranslate text-[12.5px] font-bold text-[#0B2A5B]">
+                              {item.presentDays}/{item.totalDays} days · {item.periodHoursLabel}
+                            </div>
+                          </div>
+                          {isLivePunch && (
+                            <button
+                              type="button"
+                              disabled={pingBusyKey === item.person.key}
+                              onClick={() => void handlePingStaffLocation(item.person)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-[#EFE4CC] hover:border-[#E2B544] text-[11.5px] font-bold text-[#0B2A5B] cursor-pointer disabled:opacity-55"
+                            >
+                              <Crosshair className="w-3.5 h-3.5 text-[#C9971C]" />
+                              <span>
+                                {pingBusyKey === item.person.key ? "Pinging..." : "Ping Location"}
+                              </span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setSelectedHistoryPerson(item.person)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#FAF5EB] border border-[#EFE4CC] text-[11.5px] font-bold text-[#0B2A5B] cursor-pointer"
+                          >
+                            <span>History</span>
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </button>
                         </div>
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#FAF5EB] border border-[#EFE4CC] text-[11.5px] font-bold text-[#0B2A5B]">
-                          <span>History</span>
-                          <ChevronRight className="w-3.5 h-3.5" />
-                        </span>
                       </div>
-                    </button>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -1443,8 +1567,9 @@ export default function AttendancePage() {
                         {entry.punchCount > 1 && expandedPunchIds[entry.id] && (
                           <div className="pt-2 border-t border-[#F1ECE1] text-[11.5px] text-[#5B6474] flex flex-wrap gap-x-3 gap-y-1">
                             {entry.punches.map((p, idx) => (
-                              <span key={p.id} className="notranslate">
+                              <span key={p.id} className="notranslate inline-flex flex-wrap items-center gap-1">
                                 <strong className="text-[#0B2A5B]">#{idx + 1}:</strong> {p.checkInTime} – {p.checkOutTime}
+                                <CheckOutReasonBadge punch={p} />
                               </span>
                             ))}
                           </div>
@@ -1537,8 +1662,9 @@ export default function AttendancePage() {
                                 {entry.punchCount > 1 && expandedPunchIds[entry.id] && (
                                   <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[#5B6474]">
                                     {entry.punches.map((p, idx) => (
-                                      <span key={p.id} className="notranslate">
+                                      <span key={p.id} className="notranslate inline-flex flex-wrap items-center gap-1">
                                         <strong className="text-[#0B2A5B]">#{idx + 1}:</strong> {p.checkInTime} – {p.checkOutTime}
+                                        <CheckOutReasonBadge punch={p} />
                                       </span>
                                     ))}
                                   </div>
@@ -1548,7 +1674,12 @@ export default function AttendancePage() {
                                 {entry.checkInTime}
                               </td>
                               <td className="notranslate py-3 px-4 text-[#5B6474]">
-                                {entry.checkOutTime}
+                                <div className="inline-flex flex-wrap items-center gap-1.5">
+                                  <span>{entry.checkOutTime}</span>
+                                  {entry.punchCount <= 1 && entry.status !== "Absent" && (
+                                    <CheckOutReasonBadge punch={entry} />
+                                  )}
+                                </div>
                               </td>
                               <td className="notranslate py-3 px-4 font-bold text-[#0B2A5B]">
                                 {entry.workedHoursLabel}
@@ -1666,8 +1797,9 @@ export default function AttendancePage() {
                         {s.punchCount > 1 && expandedPunchIds[`mgr-${s.id}`] && (
                           <div className="pt-1.5 border-t border-[#EAE2D3] text-[11px] text-[#5B6474] flex flex-wrap gap-x-3 gap-y-0.5">
                             {s.punches.map((p, idx) => (
-                              <span key={p.id} className="notranslate">
+                              <span key={p.id} className="notranslate inline-flex flex-wrap items-center gap-1">
                                 <strong className="text-[#0B2A5B]">#{idx + 1}:</strong> {p.checkInTime} – {p.checkOutTime}
+                                <CheckOutReasonBadge punch={p} />
                               </span>
                             ))}
                           </div>
@@ -1716,8 +1848,9 @@ export default function AttendancePage() {
                               {s.punchCount > 1 && expandedPunchIds[`mgr-${s.id}`] && (
                                 <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[#5B6474]">
                                   {s.punches.map((p, idx) => (
-                                    <span key={p.id} className="notranslate">
+                                    <span key={p.id} className="notranslate inline-flex flex-wrap items-center gap-1">
                                       <strong className="text-[#0B2A5B]">#{idx + 1}:</strong> {p.checkInTime} – {p.checkOutTime}
+                                      <CheckOutReasonBadge punch={p} />
                                     </span>
                                   ))}
                                 </div>
@@ -1840,15 +1973,38 @@ export default function AttendancePage() {
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedHistoryPerson(null)}
-                  aria-label="Close attendance history"
-                  className="p-2 rounded-xl text-[#5B6474] hover:bg-white border border-transparent hover:border-[#EFE4CC] cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={pingBusyKey === selectedHistoryPerson.key}
+                    onClick={() => void handlePingStaffLocation(selectedHistoryPerson)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-[#EFE4CC] hover:border-[#E2B544] text-[12px] font-bold text-[#0B2A5B] cursor-pointer disabled:opacity-55"
+                  >
+                    <Crosshair className="w-3.5 h-3.5 text-[#C9971C]" />
+                    <span>
+                      {pingBusyKey === selectedHistoryPerson.key ? "Pinging..." : "Ping Location"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedHistoryPerson(null)}
+                    aria-label="Close attendance history"
+                    className="p-2 rounded-xl text-[#5B6474] hover:bg-white border border-transparent hover:border-[#EFE4CC] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
+
+              {livePingBanner && livePingBanner.key === selectedHistoryPerson.key && (
+                <div className="mx-4 sm:mx-5 mt-3">
+                  <LivePingBanner
+                    banner={livePingBanner}
+                    onSignOut={(sid, key, name) => void handleSignOutFromPingBanner(sid, key, name)}
+                    onDismiss={() => setLivePingBanner(null)}
+                  />
+                </div>
+              )}
 
               <div className="p-4 sm:p-5 overflow-y-auto">
                 <AttendanceHistorySection

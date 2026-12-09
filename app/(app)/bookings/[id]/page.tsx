@@ -3,7 +3,7 @@
 import React, { Suspense, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -18,6 +18,7 @@ import {
   Pencil,
   Plus,
   Printer,
+  Trash2,
   Users,
   X,
   XCircle,
@@ -114,12 +115,14 @@ function BookingDetailsContent() {
 }
 
 function BookingDetailsInner({ booking }: { booking: BookingRecord }) {
+  const router = useRouter();
   const {
     role,
     hasPermission,
     payments,
     refunds,
     cancelBooking,
+    deleteBooking,
     updateBookingStatus,
   } = useDashboard();
   const canEditBooking = hasPermission("Bookings", "canEdit");
@@ -129,6 +132,9 @@ function BookingDetailsInner({ booking }: { booking: BookingRecord }) {
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
   const [cancelRequestNotice, setCancelRequestNotice] = useState<string | null>(null);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [slipData, setSlipData] = useState<{ name: string; sizeKb: number; dataUrl: string } | null>(null);
   const [loadingSlip, setLoadingSlip] = useState(false);
   const [previewSlipOpen, setPreviewSlipOpen] = useState(false);
@@ -337,6 +343,19 @@ function BookingDetailsInner({ booking }: { booking: BookingRecord }) {
     }
   };
 
+  const handleConfirmPermanentDelete = async () => {
+    if (role !== "admin" || isDeleting) return;
+    setDeleteError(null);
+    setIsDeleting(true);
+    const result = await deleteBooking(booking.id);
+    if (result.ok) {
+      router.push("/bookings");
+      return;
+    }
+    setIsDeleting(false);
+    setDeleteError(result.message || "Could not permanently delete this booking.");
+  };
+
   return (
     <PageShell hideHeader>
       <div className="space-y-5">
@@ -443,11 +462,28 @@ function BookingDetailsInner({ booking }: { booking: BookingRecord }) {
             {canEditBooking && booking.status !== "Cancelled" && (
               <button
                 type="button"
-                onClick={() => setShowCancelConfirm(true)}
+                onClick={() => {
+                  setShowDeleteConfirm(false);
+                  setShowCancelConfirm(true);
+                }}
                 className="min-h-[42px] rounded-xl bg-white border border-red-300 text-[#C62828] text-[13px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <XCircle className="w-3.5 h-3.5" />
                 <span>Cancel</span>
+              </button>
+            )}
+            {role === "admin" && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCancelConfirm(false);
+                  setDeleteError(null);
+                  setShowDeleteConfirm(true);
+                }}
+                className="col-span-2 min-h-[42px] rounded-xl bg-[#991B1B] text-white text-[13px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete Entry Permanently</span>
               </button>
             )}
           </div>
@@ -523,15 +559,90 @@ function BookingDetailsInner({ booking }: { booking: BookingRecord }) {
             {canEditBooking && booking.status !== "Cancelled" && (
               <button
                 type="button"
-                onClick={() => setShowCancelConfirm(true)}
+                onClick={() => {
+                  setShowDeleteConfirm(false);
+                  setShowCancelConfirm(true);
+                }}
                 style={{ minHeight: "40px" }}
                 className="interactive-btn px-3.5 py-2 rounded-xl bg-white border border-red-300 text-[#C62828] text-[13px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <span>Cancel Booking</span>
               </button>
             )}
+
+            {role === "admin" && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCancelConfirm(false);
+                  setDeleteError(null);
+                  setShowDeleteConfirm(true);
+                }}
+                style={{ minHeight: "40px" }}
+                className="interactive-btn px-3.5 py-2 rounded-xl bg-[#991B1B] hover:bg-[#7F1D1D] text-white text-[13px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete Permanently</span>
+              </button>
+            )}
           </div>
         </section>
+
+        {/* Admin Permanent Delete Confirmation Panel */}
+        {showDeleteConfirm && role === "admin" && (
+          <div className="bg-red-50 border-2 border-red-300 rounded-2xl p-4 sm:p-5 space-y-3 animate-check-pop">
+            <div className="flex items-start gap-2.5 text-[#991B1B]">
+              <Trash2 className="w-5 h-5 shrink-0 mt-0.5" />
+              <div>
+                <h3 className="font-bold text-[15px]">
+                  Permanently Delete Booking #{booking.receiptNo}?
+                </h3>
+                <p className="text-[13px] text-red-900 mt-0.5">
+                  This will completely wipe out this booking entry along with{" "}
+                  <strong>{bookingPayments.length}</strong> payment receipt(s), invoice totals,
+                  booking slip, inspections, approvals, and any linked deposit refund. Unlike Cancel
+                  Booking, no cancelled entry will remain in Bookings, Calendar, or Reports. This
+                  action cannot be undone.
+                </p>
+              </div>
+            </div>
+
+            {deleteError && (
+              <div className="rounded-xl bg-white border border-red-300 px-3 py-2 text-[12.5px] font-semibold text-[#991B1B]">
+                {deleteError}
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-2.5">
+              <button
+                type="button"
+                onClick={handleConfirmPermanentDelete}
+                disabled={isDeleting}
+                className="h-10 px-4 rounded-xl bg-[#991B1B] hover:bg-[#7F1D1D] text-white text-[13px] font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-70"
+              >
+                {isDeleting ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Deleting Permanently...</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Yes, Delete Completely</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowDeleteConfirm(false)}
+                disabled={isDeleting}
+                className="h-10 px-4 rounded-xl bg-white border border-[#EFE4CC] text-[#0B2A5B] text-[13px] font-semibold cursor-pointer disabled:opacity-70"
+              >
+                Keep Booking
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Cancel Booking Confirmation Panel */}
         {showCancelConfirm && (

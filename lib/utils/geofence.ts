@@ -1,3 +1,5 @@
+import type { SessionLocationPingResult } from "@/lib/mock/dashboard";
+
 export const CENTRE_COORDINATES = {
   latitude: 21.3250054,
   longitude: 71.0246248,
@@ -95,5 +97,47 @@ export function formatDistanceMeters(meters: number): string {
     return `${meters} m`;
   }
   return `${(meters / 1000).toFixed(2)} km`;
+}
+
+export function formatPingResultMessage(
+  res: SessionLocationPingResult,
+  fallbackName: string
+): string {
+  if (!res.ok) return res.error || "Could not check location.";
+  if (res.autoClosedNow) {
+    return (
+      res.message ||
+      `${fallbackName}'s session was expired or >15 min off-site and has now been closed & punched out.`
+    );
+  }
+  if (res.status === "no_session") {
+    return (
+      res.message || `No active website session found for ${fallbackName}.`
+    );
+  }
+  const distText =
+    res.distanceMeters !== null && res.distanceMeters !== undefined
+      ? formatDistanceMeters(res.distanceMeters)
+      : null;
+  const ageSec = res.lastSeenSecondsAgo ?? null;
+  const ageText =
+    ageSec === null
+      ? ""
+      : ageSec < 60
+        ? "last ping just now"
+        : ageSec < 3600
+          ? `last ping ${Math.floor(ageSec / 60)}m ago`
+          : `last ping ${Math.floor(ageSec / 3600)}h ago`;
+  const pushNote =
+    (res.pushSentCount || 0) > 0
+      ? " · Push ping sent to open/notify browser"
+      : " · Live check queued for open browser";
+  if (res.insidePremises === true) {
+    return `${fallbackName} is INSIDE premises${distText ? ` (${distText} from centre)` : ""}${ageText ? ` · ${ageText}` : ""}${pushNote}.`;
+  }
+  if (res.insidePremises === false) {
+    return `${fallbackName} is OUTSIDE premises${distText ? ` (${distText} from centre)` : ""}${ageText ? ` · ${ageText}` : ""}${pushNote}.`;
+  }
+  return `${fallbackName} has GPS not granted on active session${ageText ? ` (${ageText})` : ""}${pushNote}.`;
 }
 

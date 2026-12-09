@@ -239,6 +239,7 @@ export interface StaffAttendanceLogEntry {
   roleTitle: string;
   checkInTime: string;
   checkOutTime: string;
+  checkOutReason?: string;
   geoVerified: boolean;
   distanceMeters?: number | null;
   latitude?: number | null;
@@ -335,6 +336,28 @@ export interface UserSessionRecord {
   expiresAt: string | null;
   revokedAt: string | null;
   revokedBy: string | null;
+  outOfPremisesSince?: string | null;
+  locationPingRequestedAt?: string | null;
+}
+
+export interface SessionLocationPingResult {
+  ok: boolean;
+  status?: "inside" | "outside" | "no_gps" | "auto_closed" | "no_session";
+  autoClosedNow?: boolean;
+  sessionId?: string;
+  userId?: string;
+  name?: string;
+  insidePremises?: boolean | null;
+  distanceMeters?: number | null;
+  radiusMeters?: number | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  lastSeenAt?: string | null;
+  lastSeenSecondsAgo?: number | null;
+  outOfPremisesSince?: string | null;
+  pushSentCount?: number;
+  message?: string;
+  error?: string;
 }
 
 export const INITIAL_TODAY_HALL: TodayHallInfo = {

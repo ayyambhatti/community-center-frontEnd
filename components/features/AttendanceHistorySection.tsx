@@ -9,9 +9,26 @@ import {
   calculateDayWorkedMinutes,
   type DailyAttendanceEntry,
   formatWorkedDuration,
+  getCheckOutReasonMeta,
   matchesRosterPerson,
   type RosterPerson,
 } from "@/lib/utils/attendance";
+
+export function CheckOutReasonBadge({
+  punch,
+}: {
+  punch: Pick<StaffAttendanceLogEntry, "checkOutTime" | "checkOutReason">;
+}) {
+  const meta = getCheckOutReasonMeta(punch);
+  if (!meta) return null;
+  return (
+    <span
+      className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-bold leading-none ${meta.className}`}
+    >
+      {meta.label}
+    </span>
+  );
+}
 import { formatShortDate } from "@/lib/utils/bookings";
 
 type RangePreset = "today" | "7d" | "month" | "30d" | "all" | "custom";
@@ -54,13 +71,14 @@ export function enumerateDatesDesc(startISO: string, endISO: string, maxDays = 9
 
 function exportPersonHistoryCsv(person: RosterPerson, rows: DailyAttendanceEntry[]) {
   const csvRows = [
-    ["Date", "Staff Name", "Role", "Punch In", "Punch Out", "Total Hours", "Punches", "Status"],
+    ["Date", "Staff Name", "Role", "Punch In", "Punch Out", "Punch Out Reason", "Total Hours", "Punches", "Status"],
     ...rows.map((r) => [
       formatShortDate(r.dateISO),
       person.name,
       person.roleTitle,
       r.checkInTime,
       r.checkOutTime,
+      getCheckOutReasonMeta(r)?.label || "",
       r.workedHoursLabel,
       String(r.punchCount),
       r.status,
@@ -321,7 +339,10 @@ export default function AttendanceHistorySection({
                 </div>
                 <div>
                   <div className="text-[#5B6474]">Punch Out</div>
-                  <div className="notranslate font-semibold text-[#5B6474]">{row.checkOutTime}</div>
+                  <div className="notranslate font-semibold text-[#5B6474] flex flex-wrap items-center gap-1">
+                    <span>{row.checkOutTime}</span>
+                    {row.punchCount <= 1 && <CheckOutReasonBadge punch={row} />}
+                  </div>
                 </div>
                 <div>
                   <div className="text-[#5B6474]">Hours</div>
@@ -333,9 +354,12 @@ export default function AttendanceHistorySection({
                   {row.punches.map((p, idx) => {
                     const dur = calculateDayWorkedMinutes([p], row.dateISO, todayISO);
                     return (
-                      <div key={p.id} className="notranslate">
-                        <strong className="text-[#0B2A5B]">Punch #{idx + 1}:</strong> {p.checkInTime} –{" "}
-                        {p.checkOutTime} ({formatWorkedDuration(dur.totalMinutes, dur.isOngoing)})
+                      <div key={p.id} className="notranslate flex flex-wrap items-center gap-1.5">
+                        <span>
+                          <strong className="text-[#0B2A5B]">Punch #{idx + 1}:</strong> {p.checkInTime} –{" "}
+                          {p.checkOutTime} ({formatWorkedDuration(dur.totalMinutes, dur.isOngoing)})
+                        </span>
+                        <CheckOutReasonBadge punch={p} />
                       </div>
                     );
                   })}
@@ -377,7 +401,12 @@ export default function AttendanceHistorySection({
                       <td className="notranslate py-2.5 px-4 font-semibold text-[#14213D]">
                         {row.checkInTime}
                       </td>
-                      <td className="notranslate py-2.5 px-4 text-[#5B6474]">{row.checkOutTime}</td>
+                      <td className="notranslate py-2.5 px-4 text-[#5B6474]">
+                        <div className="inline-flex flex-wrap items-center gap-1.5">
+                          <span>{row.checkOutTime}</span>
+                          {row.punchCount <= 1 && <CheckOutReasonBadge punch={row} />}
+                        </div>
+                      </td>
                       <td className="notranslate py-2.5 px-4 font-bold text-[#0B2A5B]">
                         {row.workedHoursLabel}
                       </td>
@@ -407,10 +436,14 @@ export default function AttendanceHistorySection({
                             {row.punches.map((p, idx) => {
                               const dur = calculateDayWorkedMinutes([p], row.dateISO, todayISO);
                               return (
-                                <span key={p.id} className="notranslate">
+                                <span
+                                  key={p.id}
+                                  className="notranslate inline-flex flex-wrap items-center gap-1"
+                                >
                                   <strong className="text-[#0B2A5B]">Punch #{idx + 1}:</strong>{" "}
                                   {p.checkInTime} – {p.checkOutTime} (
                                   {formatWorkedDuration(dur.totalMinutes, dur.isOngoing)})
+                                  <CheckOutReasonBadge punch={p} />
                                 </span>
                               );
                             })}

@@ -44,7 +44,12 @@ import TabBar, { TabItem } from "@/components/common/TabBar";
 import StatusBadge from "@/components/common/StatusBadge";
 import ApprovalDetailModal from "@/components/features/ApprovalDetailModal";
 import NumericInput from "@/components/common/NumericInput";
-import { calculateDistanceMeters, formatDistanceMeters } from "@/lib/utils/geofence";
+import {
+  calculateDistanceMeters,
+  formatDistanceMeters,
+  formatPingResultMessage,
+  isWithinGeofence,
+} from "@/lib/utils/geofence";
 
 export type AdminTab = "settings" | "approvals" | "reports" | "users" | "audit";
 
@@ -772,6 +777,7 @@ export default function AdminHub({
     users,
     sessions,
     refreshSessions,
+    pingSessionLocation,
     revokeSession,
     revokeOtherSessions,
     rolePermissions,
@@ -821,6 +827,7 @@ export default function AdminHub({
   const [editActive, setEditActive] = useState(true);
   const [editUserError, setEditUserError] = useState<string | null>(null);
   const [sessionBusyId, setSessionBusyId] = useState<string | null>(null);
+  const [pingBusyId, setPingBusyId] = useState<string | null>(null);
   const [revokingOthers, setRevokingOthers] = useState(false);
   const [refreshingSessions, setRefreshingSessions] = useState(false);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
@@ -1343,6 +1350,10 @@ export default function AdminHub({
                             systemSettings.geofenceLongitude
                           )
                         : null;
+                      const isInsideGeo =
+                        distMeters !== null
+                          ? isWithinGeofence(distMeters, systemSettings.geofenceRadiusMeters)
+                          : null;
                       const formatRelTime = (iso: string | null) => {
                         if (!iso) return "Just now";
                         const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
@@ -1396,27 +1407,46 @@ export default function AdminHub({
                               </div>
                             </div>
 
-                            <button
-                              type="button"
-                              disabled={sessionBusyId === sess.id}
-                              onClick={async () => {
-                                setSessionBusyId(sess.id);
-                                setSessionNotice(null);
-                                const res = await revokeSession(sess.id);
-                                setSessionBusyId(null);
-                                if (res.ok && !sess.isCurrentSession) {
-                                  setSessionNotice(`Signed out ${sess.name} (${sess.deviceLabel || sess.userId}).`);
-                                }
-                              }}
-                              className={`shrink-0 px-3 py-1.5 rounded-xl text-[12px] font-bold inline-flex items-center gap-1 cursor-pointer border disabled:opacity-55 ${
-                                sess.isCurrentSession
-                                  ? "bg-white border-[#BBF7D0] text-[#15803D] hover:bg-red-50 hover:text-red-700 hover:border-red-200"
-                                  : "bg-white border-red-200 text-red-700 hover:bg-red-600 hover:text-white"
-                              }`}
-                            >
-                              <LogOut className="w-3.5 h-3.5" />
-                              <span>{sessionBusyId === sess.id ? "..." : "Sign Out"}</span>
-                            </button>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {!sess.isCurrentSession && (
+                                <button
+                                  type="button"
+                                  disabled={pingBusyId === sess.id}
+                                  onClick={async () => {
+                                    setPingBusyId(sess.id);
+                                    setSessionNotice(null);
+                                    const res = await pingSessionLocation(sess.id);
+                                    setPingBusyId(null);
+                                    setSessionNotice(formatPingResultMessage(res, sess.name));
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-xl bg-white border border-[#EFE4CC] hover:border-[#E2B544] text-[#0B2A5B] text-[12px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-55"
+                                >
+                                  <Crosshair className="w-3.5 h-3.5 text-[#C9971C]" />
+                                  <span>{pingBusyId === sess.id ? "..." : "Ping Location"}</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={sessionBusyId === sess.id}
+                                onClick={async () => {
+                                  setSessionBusyId(sess.id);
+                                  setSessionNotice(null);
+                                  const res = await revokeSession(sess.id);
+                                  setSessionBusyId(null);
+                                  if (res.ok && !sess.isCurrentSession) {
+                                    setSessionNotice(`Signed out ${sess.name} (${sess.deviceLabel || sess.userId}).`);
+                                  }
+                                }}
+                                className={`px-3 py-1.5 rounded-xl text-[12px] font-bold inline-flex items-center gap-1 cursor-pointer border disabled:opacity-55 ${
+                                  sess.isCurrentSession
+                                    ? "bg-white border-[#BBF7D0] text-[#15803D] hover:bg-red-50 hover:text-red-700 hover:border-red-200"
+                                    : "bg-white border-red-200 text-red-700 hover:bg-red-600 hover:text-white"
+                                }`}
+                              >
+                                <LogOut className="w-3.5 h-3.5" />
+                                <span>{sessionBusyId === sess.id ? "..." : "Sign Out"}</span>
+                              </button>
+                            </div>
                           </div>
 
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-[#E5D9BF]/70 text-[11.5px]">
@@ -1465,8 +1495,19 @@ export default function AdminHub({
                                     <ExternalLink className="w-3 h-3 shrink-0" />
                                   </a>
                                   {distMeters !== null && (
-                                    <div className="text-[10.5px] text-[#5B6474]">
-                                      {formatDistanceMeters(distMeters)} from centre
+                                    <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10.5px]">
+                                      <span
+                                        className={`px-1.5 py-0.5 rounded font-bold border ${
+                                          isInsideGeo
+                                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                            : "bg-red-50 text-[#C62828] border-red-200"
+                                        }`}
+                                      >
+                                        {isInsideGeo ? "Inside Premises" : "Outside Premises"}
+                                      </span>
+                                      <span className="text-[#5B6474]">
+                                        {formatDistanceMeters(distMeters)} from centre
+                                      </span>
                                     </div>
                                   )}
                                 </>
@@ -1824,10 +1865,14 @@ export default function AdminHub({
         {activeTab === "audit" && (() => {
           const q = auditSearch.trim().toLowerCase();
           const isAuthLog = (log: (typeof auditLogs)[number]) =>
-            log.action.startsWith("Signed in") || log.action.startsWith("Signed out");
+            log.action.startsWith("Signed in") ||
+            log.action.startsWith("Signed out") ||
+            log.action.startsWith("Auto-logged out") ||
+            log.action.startsWith("Session expired") ||
+            log.action.startsWith("Session closed");
           const authLogs = auditLogs.filter(isAuthLog);
           const loginCount = authLogs.filter((l) => l.action.startsWith("Signed in")).length;
-          const logoutCount = authLogs.filter((l) => l.action.startsWith("Signed out")).length;
+          const logoutCount = authLogs.filter((l) => !l.action.startsWith("Signed in")).length;
 
           const filteredLogs = auditLogs.filter((log) => {
             if (auditModuleFilter === "Logins & Logouts") {

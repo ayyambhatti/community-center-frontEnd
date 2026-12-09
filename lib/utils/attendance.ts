@@ -14,6 +14,55 @@ export interface DailyAttendanceEntry extends StaffAttendanceLogEntry {
   isOngoing: boolean;
 }
 
+export interface CheckOutReasonMeta {
+  label: string;
+  className: string;
+}
+
+export function getCheckOutReasonMeta(
+  punch: Pick<StaffAttendanceLogEntry, "checkOutTime" | "checkOutReason">
+): CheckOutReasonMeta | null {
+  if (!punch.checkOutTime || punch.checkOutTime === "—") return null;
+  const reason = (punch.checkOutReason || "").trim().toLowerCase();
+  if (reason === "geofence_timeout") {
+    return {
+      label: "Location Fence",
+      className: "bg-amber-50 text-amber-800 border-amber-200",
+    };
+  }
+  if (reason === "manual") {
+    return {
+      label: "Manual",
+      className: "bg-[#FAF5EB] text-[#0B2A5B] border-[#EFE4CC]",
+    };
+  }
+  if (reason === "logout") {
+    return {
+      label: "Logout",
+      className: "bg-slate-100 text-[#5B6474] border-slate-200",
+    };
+  }
+  if (reason === "admin_signout") {
+    return {
+      label: "Admin Sign-Out",
+      className: "bg-purple-50 text-purple-800 border-purple-200",
+    };
+  }
+  if (reason === "session_expired") {
+    return {
+      label: "Session Expired",
+      className: "bg-slate-100 text-[#5B6474] border-slate-200",
+    };
+  }
+  if (reason === "auto_closed" || punch.checkOutTime === "Auto-closed") {
+    return {
+      label: "Auto-closed",
+      className: "bg-red-50 text-[#C62828] border-red-200",
+    };
+  }
+  return null;
+}
+
 export interface RosterPerson {
   key: string;
   staffId: string;

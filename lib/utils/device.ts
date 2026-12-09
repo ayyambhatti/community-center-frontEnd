@@ -45,7 +45,9 @@ export function getBrowserDeviceLabel(): string {
   return `${device} · ${browser}`;
 }
 
-export async function tryGetGrantedCoordinates(): Promise<{
+export async function tryGetGrantedCoordinates(
+  allowPrompt = false
+): Promise<{
   latitude: number;
   longitude: number;
 } | null> {
@@ -53,28 +55,36 @@ export async function tryGetGrantedCoordinates(): Promise<{
   try {
     if ("permissions" in navigator && typeof navigator.permissions.query === "function") {
       const perm = await navigator.permissions.query({ name: "geolocation" as PermissionName });
-      if (perm.state !== "granted") {
+      if (perm.state === "denied") {
         return null;
       }
-    } else {
+      if (!allowPrompt && perm.state !== "granted") {
+        return null;
+      }
+    } else if (!allowPrompt) {
       return null;
     }
   } catch {
-    return null;
+    if (!allowPrompt) return null;
   }
 
-  return new Promise((resolve) => {
-    const timer = window.setTimeout(() => resolve(null), 2500);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        window.clearTimeout(timer);
-        resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude });
-      },
-      () => {
-        window.clearTimeout(timer);
-        resolve(null);
-      },
-      { enableHighAccuracy: true, timeout: 2500, maximumAge: 60000 }
-    );
-  });
+  const readOnce = (highAccuracy: boolean, timeoutMs: number) =>
+    new Promise<{ latitude: number; longitude: number } | null>((resolve) => {
+      const timer = window.setTimeout(() => resolve(null), timeoutMs + 200);
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          window.clearTimeout(timer);
+          resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude });
+        },
+        () => {
+          window.clearTimeout(timer);
+          resolve(null);
+        },
+        { enableHighAccuracy: highAccuracy, timeout: timeoutMs, maximumAge: 15000 }
+      );
+    });
+
+  const fast = await readOnce(true, 4500);
+  if (fast) return fast;
+  return readOnce(false, 4000);
 }
