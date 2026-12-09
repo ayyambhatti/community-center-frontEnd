@@ -13,7 +13,9 @@ import React, {
 import {
   CENTRE_COORDINATES,
   GEOFENCE_RADIUS_METERS,
+  clearGeofenceOutState,
   formatDistanceMeters,
+  getGeofenceOutStorageKey,
 } from "@/lib/utils/geofence";
 import {
   BASE_RENT_PER_FLOOR,
@@ -478,7 +480,11 @@ export function DashboardProvider({
       if (res.status === 401) {
         if (!revokingRedirectRef.current) {
           revokingRedirectRef.current = true;
-          await fetch("/api/auth/logout?clearOnly=1", { method: "POST" }).catch(() => {});
+          await fetch("/api/auth/logout", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ reason: "session_revoked" }),
+          }).catch(() => {});
           window.location.href = "/login?reason=session_revoked";
         }
         return;
@@ -584,19 +590,41 @@ export function DashboardProvider({
         const deviceId = getOrCreateDeviceId();
         const deviceLabel = getBrowserDeviceLabel();
         const coords = await tryGetGrantedCoordinates();
+        let storedOutSince: number | null = null;
+        try {
+          const rawOut = window.localStorage.getItem(getGeofenceOutStorageKey(userId));
+          const parsedOut = rawOut ? Number(rawOut) : NaN;
+          if (Number.isFinite(parsedOut) && parsedOut > 0) storedOutSince = parsedOut;
+        } catch {
+          // Ignore storage error
+        }
         const res = await fetch("/api/auth/ping-session", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             deviceId,
             deviceLabel,
+            ...(storedOutSince ? { outOfPremises: true, outSinceMs: storedOutSince } : {}),
             ...(coords ? { latitude: coords.latitude, longitude: coords.longitude } : {}),
           }),
         });
         if (res.status === 401 && !revokingRedirectRef.current) {
           revokingRedirectRef.current = true;
-          await fetch("/api/auth/logout?clearOnly=1", { method: "POST" }).catch(() => {});
-          window.location.href = "/login?reason=session_revoked";
+          const errPayload = await res.json().catch(() => null);
+          const isGeoTimeout = errPayload?.code === "GEOFENCE_TIMEOUT";
+          if (isGeoTimeout) {
+            clearGeofenceOutState(userId);
+          }
+          await fetch("/api/auth/logout", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              reason: isGeoTimeout ? "geofence_timeout" : "session_revoked",
+            }),
+          }).catch(() => {});
+          window.location.href = isGeoTimeout
+            ? "/login?reason=geofence_timeout"
+            : "/login?reason=session_revoked";
         }
       } catch {
         // Non-blocking heartbeat
@@ -609,7 +637,7 @@ export function DashboardProvider({
       window.clearTimeout(initial);
       window.clearInterval(heartbeat);
     };
-  }, []);
+  }, [userId]);
 
   useEffect(() => {
     const triggerRefresh = () => {

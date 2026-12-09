@@ -1,4 +1,5 @@
 import type {
+  BookingDayScheduleItem,
   BookingRecord,
   BookingStatus,
   HallName,
@@ -171,6 +172,74 @@ export function isApprovedBookingSlot(booking: Pick<BookingRecord, "status">): b
   return booking.status !== "Cancelled" && booking.status !== "Awaiting approval";
 }
 
+/** Enumerates every YYYY-MM-DD date from startISO through endISO (capped at 60 days). */
+export function enumerateBookingDates(startISO: string, endISO?: string): string[] {
+  if (!startISO) return [];
+  const finalEnd = endISO && endISO >= startISO ? endISO : startISO;
+  const start = new Date(`${startISO}T00:00:00Z`);
+  const end = new Date(`${finalEnd}T00:00:00Z`);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return [startISO];
+  const dates: string[] = [];
+  const cur = new Date(start.getTime());
+  while (cur <= end && dates.length < 60) {
+    dates.push(cur.toISOString().slice(0, 10));
+    cur.setUTCDate(cur.getUTCDate() + 1);
+  }
+  return dates;
+}
+
+/** Resolves the specific hall reserved by a booking on a given date (supports per-day multi-day schedules). */
+export function getBookingHallForDate(
+  booking: Pick<BookingRecord, "hall" | "daySchedule">,
+  dateISO: string
+): HallName {
+  const match = booking.daySchedule?.find((d) => d.dateISO === dateISO);
+  return match?.hall ?? booking.hall;
+}
+
+/** Resolves whether A.C. is enabled for a booking on a given date. */
+export function getBookingAcForDate(
+  booking: Pick<BookingRecord, "isAC" | "daySchedule">,
+  dateISO: string
+): boolean {
+  const match = booking.daySchedule?.find((d) => d.dateISO === dateISO);
+  return match ? Boolean(match.isAC) : Boolean(booking.isAC);
+}
+
+/** Calculates summed hall rent and A.C. charges across a multi-day per-date schedule. */
+export function calculateMultiDayScheduleTotals(
+  schedule: BookingDayScheduleItem[],
+  baseRentPerFloor = BASE_RENT_PER_FLOOR,
+  acSurchargePerFloor = AC_SURCHARGE_PER_FLOOR
+): {
+  hallRent: number;
+  acCharge: number;
+  totalRent: number;
+  days: Array<BookingDayScheduleItem & { floorRent: number; acRent: number; dayTotal: number }>;
+} {
+  let hallRent = 0;
+  let acCharge = 0;
+  const days = schedule.map((item) => {
+    const floors = getFloorCount(item.hall);
+    const floorRent = floors * baseRentPerFloor;
+    const acRent = item.isAC ? floors * acSurchargePerFloor : 0;
+    hallRent += floorRent;
+    acCharge += acRent;
+    return {
+      ...item,
+      floorRent,
+      acRent,
+      dayTotal: floorRent + acRent,
+    };
+  });
+  return {
+    hallRent,
+    acCharge,
+    totalRent: hallRent + acCharge,
+    days,
+  };
+}
+
 /** Finds an unapproved (Awaiting approval) booking on a date + hall, if any. */
 export function getHallAwaitingApprovalBooking(
   dateISO: string,
@@ -182,8 +251,8 @@ export function getHallAwaitingApprovalBooking(
     (b) =>
       b.id !== excludeBookingId &&
       b.status === "Awaiting approval" &&
-      hallsConflict(b.hall, hall) &&
-      isDateInRange(dateISO, b.dateISO, b.endDateISO)
+      isDateInRange(dateISO, b.dateISO, b.endDateISO) &&
+      hallsConflict(getBookingHallForDate(b, dateISO), hall)
   );
 }
 
@@ -199,8 +268,8 @@ export function getHallDateConflict(
     (b) =>
       b.id !== excludeBookingId &&
       isApprovedBookingSlot(b) &&
-      hallsConflict(b.hall, hall) &&
-      isDateInRange(dateISO, b.dateISO, b.endDateISO)
+      isDateInRange(dateISO, b.dateISO, b.endDateISO) &&
+      hallsConflict(getBookingHallForDate(b, dateISO), hall)
   );
   if (bookingClash) {
     return {

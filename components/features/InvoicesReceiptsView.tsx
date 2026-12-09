@@ -4,7 +4,7 @@ import React, { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Calendar, Download, FileText, Info, Loader2, MapPin, Phone, Printer, ShieldCheck, User } from "lucide-react";
 import { useDashboard } from "@/lib/context/DashboardContext";
 import PageShell from "@/components/common/PageShell";
-import { countBookingDays, formatBookingCode, getBookingBalance } from "@/lib/utils/bookings";
+import { countBookingDays, formatBookingCode, formatShortDate, getBookingBalance } from "@/lib/utils/bookings";
 
 export type DocumentType = "invoice" | "payment" | "deposit" | "refund";
 
@@ -665,6 +665,16 @@ export default function InvoicesReceiptsView({
                           <div className="text-[12px] text-[#5B6474]">
                             {days} {days === 1 ? "day" : "days"} · {booking.eventTitle}
                           </div>
+                          {booking.daySchedule && booking.daySchedule.length > 1 && (
+                            <div className="text-[11px] text-[#5B6474] mt-0.5 space-y-0.5">
+                              {booking.daySchedule.map((d, idx) => (
+                                <div key={d.dateISO}>
+                                  Day {idx + 1} ({formatShortDate(d.dateISO)}): {d.hall} ·{" "}
+                                  {d.isAC ? "With A.C." : "Non-A.C."}
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
                         <span className="notranslate font-bold text-[#0B2A5B]">
                           {booking.isFreeUse

@@ -54,10 +54,15 @@ export default function GeofenceSessionGuard() {
   const performAutoLogout = useCallback(
     async (
       distanceMeters: number | null,
-      coords?: { latitude?: number | null; longitude?: number | null }
+      coords?: { latitude?: number | null; longitude?: number | null; outSinceMs?: number | null }
     ) => {
       if (loggingOutRef.current) return;
       loggingOutRef.current = true;
+      const effectiveOutSince = coords?.outSinceMs ?? outStateRef.current?.outSince ?? null;
+      const checkoutTimestampMs =
+        effectiveOutSince && effectiveOutSince > 0
+          ? Math.min(Date.now(), effectiveOutSince + GEOFENCE_LOGOUT_GRACE_MS)
+          : Date.now();
       clearGeofenceOutState(userId);
       try {
         await Promise.race([
@@ -69,6 +74,8 @@ export default function GeofenceSessionGuard() {
               reason: "geofence_timeout",
               distanceMeters,
               radiusMeters,
+              ...(effectiveOutSince ? { outSinceMs: effectiveOutSince } : {}),
+              checkoutTimestampMs,
               ...(coords?.latitude != null && coords?.longitude != null
                 ? { latitude: coords.latitude, longitude: coords.longitude }
                 : {}),
@@ -125,7 +132,7 @@ export default function GeofenceSessionGuard() {
 
       const elapsed = Date.now() - outSince;
       if (elapsed >= GEOFENCE_LOGOUT_GRACE_MS) {
-        void performAutoLogout(distanceMeters, coords);
+        void performAutoLogout(distanceMeters, { ...coords, outSinceMs: outSince });
         return;
       }
 
@@ -230,7 +237,7 @@ export default function GeofenceSessionGuard() {
     const stored = readStoredOutSince();
     if (stored) {
       if (Date.now() - stored >= GEOFENCE_LOGOUT_GRACE_MS) {
-        void performAutoLogout(null);
+        void performAutoLogout(null, { outSinceMs: stored });
         return;
       }
       setOutState({ outSince: stored, kind: "outside", distanceMeters: null });
@@ -265,6 +272,7 @@ export default function GeofenceSessionGuard() {
           void performAutoLogout(outStateRef.current?.distanceMeters ?? null, {
             latitude: outStateRef.current?.latitude,
             longitude: outStateRef.current?.longitude,
+            outSinceMs: storedNow,
           });
           return;
         }

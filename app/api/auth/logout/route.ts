@@ -36,6 +36,18 @@ export async function POST(request: Request) {
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const reason = url.searchParams.get("reason");
+  const session = await getSessionPayload();
+  if (isBackendConfigured() && session?.token) {
+    try {
+      await backendFetch("/api/auth/logout", {
+        method: "POST",
+        token: session.token,
+        body: { reason: reason || "session_revoked" },
+      });
+    } catch {
+      // Clear local cookie even if backend call fails
+    }
+  }
   const cookieStore = await cookies();
   cookieStore.delete("valibhoy_session");
   const loginUrl = new URL(

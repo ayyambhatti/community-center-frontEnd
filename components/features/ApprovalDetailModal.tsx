@@ -29,7 +29,7 @@ import type {
   SystemUser,
 } from "@/lib/mock/dashboard";
 import StatusBadge from "@/components/common/StatusBadge";
-import { formatBookingCode } from "@/lib/utils/bookings";
+import { formatBookingCode, formatShortDate } from "@/lib/utils/bookings";
 
 interface ApprovalDetailModalProps {
   item: ApprovalItem | null;
@@ -497,7 +497,16 @@ export default function ApprovalDetailModal({
                 <DetailRow label="Applicant" value={`${linkedBooking.applicantName} · ${linkedBooking.phone}`} />
                 <DetailRow
                   label="Hall & AC"
-                  value={`${linkedBooking.hall} · ${linkedBooking.isAC ? "With AC" : "Non-AC"}`}
+                  value={
+                    linkedBooking.daySchedule && linkedBooking.daySchedule.length > 1
+                      ? linkedBooking.daySchedule
+                          .map(
+                            (d, idx) =>
+                              `Day ${idx + 1} (${formatShortDate(d.dateISO)}): ${d.hall} (${d.isAC ? "AC" : "Non-AC"})`
+                          )
+                          .join(" · ")
+                      : `${linkedBooking.hall} · ${linkedBooking.isAC ? "With AC" : "Non-AC"}`
+                  }
                 />
                 <DetailRow
                   label="Event Date & Timing"

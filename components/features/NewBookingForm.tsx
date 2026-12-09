@@ -21,17 +21,26 @@ import { useDashboard } from "@/lib/context/DashboardContext";
 import BookingDatePicker from "@/components/common/BookingDatePicker";
 import NumericInput from "@/components/common/NumericInput";
 import { compressImageFile } from "@/lib/utils/imageCompression";
-import type { BookingRecord, BookingStatus, HallName, PaymentMode } from "@/lib/mock/dashboard";
+import type {
+  BookingDayScheduleItem,
+  BookingRecord,
+  BookingStatus,
+  HallName,
+  PaymentMode,
+} from "@/lib/mock/dashboard";
 import {
   AC_SURCHARGE_PER_FLOOR,
   BASE_RENT_PER_FLOOR,
   DEFAULT_SECURITY_DEPOSIT,
   EVENT_TYPES,
   HALL_OPTIONS,
+  calculateMultiDayScheduleTotals,
   countBookingDays,
-  dateRangesOverlap,
+  enumerateBookingDates,
   formatShortDate,
+  getBookingHallForDate,
   getFloorCount,
+  getHallAwaitingApprovalBooking,
   getHallDateConflict,
   getTodayISO,
   hallsConflict,
@@ -172,6 +181,17 @@ export default function NewBookingForm({
   const [endDateISO, setEndDateISO] = useState(
     editBooking?.endDateISO || addOneDayISO(defaultStartISO)
   );
+  const [dayScheduleOverrides, setDayScheduleOverrides] = useState<
+    Record<string, { hall: HallName; isAC: boolean }>
+  >(() => {
+    const initial: Record<string, { hall: HallName; isAC: boolean }> = {};
+    if (editBooking?.daySchedule) {
+      for (const item of editBooking.daySchedule) {
+        initial[item.dateISO] = { hall: item.hall, isAC: Boolean(item.isAC) };
+      }
+    }
+    return initial;
+  });
   const [startTime, setStartTime] = useState(initialTimes.startTime);
   const [endTime, setEndTime] = useState(initialTimes.endTime);
 
@@ -252,53 +272,46 @@ export default function NewBookingForm({
   }, [bookings, dateISO, hall, initialDateISO, isEdit, isHydrated, tickets, todayISO]);
 
   const effectiveEndISO = isMultiDay && endDateISO >= dateISO ? endDateISO : undefined;
-  const totalDays = countBookingDays(dateISO, effectiveEndISO);
+  const bookingDates = useMemo(
+    () => enumerateBookingDates(dateISO, effectiveEndISO),
+    [dateISO, effectiveEndISO]
+  );
+  const totalDays = Math.max(1, bookingDates.length || countBookingDays(dateISO, effectiveEndISO));
+
+  const resolvedDaySchedule = useMemo<BookingDayScheduleItem[]>(() => {
+    return bookingDates.map((dISO) => {
+      const override = dayScheduleOverrides[dISO];
+      return {
+        dateISO: dISO,
+        hall: override?.hall ?? hall,
+        isAC: override !== undefined ? override.isAC : isAC,
+      };
+    });
+  }, [bookingDates, dayScheduleOverrides, hall, isAC]);
+
+  const isMultiDayScheduleActive = isMultiDay && resolvedDaySchedule.length > 1;
 
   const hallAvailability = useMemo(() => {
     return HALL_OPTIONS.map((optionHall) => {
-      const bookingClash = bookings.find(
-        (b) =>
-          b.id !== editBooking?.id &&
-          isApprovedBookingSlot(b) &&
-          hallsConflict(b.hall, optionHall) &&
-          dateRangesOverlap(dateISO, effectiveEndISO, b.dateISO, b.endDateISO)
-      );
-      const awaitingApprovalClash = bookings.find(
-        (b) =>
-          b.id !== editBooking?.id &&
-          b.status === "Awaiting approval" &&
-          hallsConflict(b.hall, optionHall) &&
-          dateRangesOverlap(dateISO, effectiveEndISO, b.dateISO, b.endDateISO)
-      );
-      const maintenanceClash = tickets.find(
-        (t) =>
-          t.blockHall &&
-          (t.status === "Approved" || t.status === "In Progress") &&
-          t.blockDateISO &&
-          hallsConflict(t.location, optionHall) &&
-          isDateInRange(t.blockDateISO, dateISO, effectiveEndISO)
-      );
-
-      if (bookingClash) {
-        return {
-          hall: optionHall,
-          available: false,
-          note: `Booked · ${bookingClash.eventTitle} (${bookingClash.timing})`,
-        };
+      for (const dISO of bookingDates) {
+        const conflict = getHallDateConflict(dISO, optionHall, bookings, tickets, editBooking?.id);
+        if (!conflict.available) {
+          return {
+            hall: optionHall,
+            available: false,
+            note: `${formatShortDate(dISO)} · ${conflict.reason}`,
+          };
+        }
       }
-      if (maintenanceClash) {
-        return {
-          hall: optionHall,
-          available: false,
-          note: `Maintenance · ${maintenanceClash.ticketNo}`,
-        };
-      }
-      if (awaitingApprovalClash) {
-        return {
-          hall: optionHall,
-          available: true,
-          note: `Available · Request #${awaitingApprovalClash.receiptNo} awaiting Admin approval`,
-        };
+      for (const dISO of bookingDates) {
+        const awaiting = getHallAwaitingApprovalBooking(dISO, optionHall, bookings, editBooking?.id);
+        if (awaiting) {
+          return {
+            hall: optionHall,
+            available: true,
+            note: `Available · Request #${awaiting.receiptNo} awaiting Admin approval`,
+          };
+        }
       }
       return {
         hall: optionHall,
@@ -306,9 +319,38 @@ export default function NewBookingForm({
         note: totalDays > 1 ? `Available all ${totalDays} days` : "Available",
       };
     });
-  }, [bookings, tickets, editBooking?.id, dateISO, effectiveEndISO, totalDays]);
+  }, [bookings, tickets, editBooking?.id, bookingDates, totalDays]);
 
-  const selectedHallStatus = hallAvailability.find((h) => h.hall === hall);
+  const scheduleConflict = useMemo(() => {
+    if (!isMultiDayScheduleActive) return null;
+    for (const day of resolvedDaySchedule) {
+      const res = getHallDateConflict(day.dateISO, day.hall, bookings, tickets, editBooking?.id);
+      if (!res.available) {
+        return { dateISO: day.dateISO, hall: day.hall, reason: res.reason };
+      }
+    }
+    return null;
+  }, [isMultiDayScheduleActive, resolvedDaySchedule, bookings, tickets, editBooking?.id]);
+
+  const selectedHallStatus = useMemo(() => {
+    if (isMultiDayScheduleActive) {
+      if (scheduleConflict) {
+        return {
+          hall: scheduleConflict.hall,
+          available: false,
+          note: `${formatShortDate(scheduleConflict.dateISO)} · ${scheduleConflict.reason}`,
+        };
+      }
+      return {
+        hall: resolvedDaySchedule.some((d) => d.hall === "Ground + First Floor")
+          ? ("Ground + First Floor" as HallName)
+          : ("Ground Floor" as HallName),
+        available: true,
+        note: `All ${totalDays} scheduled days available`,
+      };
+    }
+    return hallAvailability.find((h) => h.hall === hall);
+  }, [isMultiDayScheduleActive, scheduleConflict, resolvedDaySchedule, totalDays, hallAvailability, hall]);
 
   const liveBaseRent = systemSettings.baseRentPerFloor ?? BASE_RENT_PER_FLOOR;
   const liveAcSurcharge = systemSettings.acSurchargePerFloor ?? AC_SURCHARGE_PER_FLOOR;
@@ -316,10 +358,19 @@ export default function NewBookingForm({
   const liveElectricityRate =
     editBooking?.electricityRatePerUnit ?? systemSettings.electricityRatePerUnit ?? 15;
 
+  const scheduleTotals = useMemo(
+    () => calculateMultiDayScheduleTotals(resolvedDaySchedule, liveBaseRent, liveAcSurcharge),
+    [resolvedDaySchedule, liveBaseRent, liveAcSurcharge]
+  );
+
   const floorCount = getFloorCount(hall);
-  const fixedHallRent = floorCount * liveBaseRent * Math.max(1, totalDays);
-  const fixedAcCharge = isAC
-    ? floorCount * liveAcSurcharge * Math.max(1, totalDays)
+  const fixedHallRent = isMultiDayScheduleActive
+    ? scheduleTotals.hallRent
+    : floorCount * liveBaseRent;
+  const fixedAcCharge = isMultiDayScheduleActive
+    ? scheduleTotals.acCharge
+    : isAC
+    ? floorCount * liveAcSurcharge
     : 0;
   const effectiveHallRent = isFreeUse ? Number(manualHallRent || 0) : fixedHallRent;
   const effectiveAcCharge = isFreeUse ? Number(manualAcCharge || 0) : fixedAcCharge;
@@ -513,14 +564,26 @@ export default function NewBookingForm({
       ? "Pending"
       : status;
 
+    const summaryHall: HallName = isMultiDayScheduleActive
+      ? resolvedDaySchedule.some((d) => d.hall === "Ground + First Floor")
+        ? "Ground + First Floor"
+        : "Ground Floor"
+      : hall;
+    const summaryIsAC = isMultiDayScheduleActive
+      ? resolvedDaySchedule.some((d) => d.isAC)
+      : isFreeUse
+      ? isAC || effectiveAcCharge > 0
+      : isAC;
+
     const payload = {
       eventTitle,
       eventType: resolvedEventType,
       applicantId,
       applicantName,
       phone,
-      hall,
-      isAC: isFreeUse ? isAC || effectiveAcCharge > 0 : isAC,
+      hall: summaryHall,
+      isAC: summaryIsAC,
+      daySchedule: isMultiDayScheduleActive ? resolvedDaySchedule : undefined,
       dateISO,
       endDateISO: effectiveEndISO,
       dateLabel,
@@ -939,6 +1002,105 @@ export default function NewBookingForm({
             </div>
           </div>
 
+          {/* Multi-Day Per-Date Floor & A.C. Schedule (only shown when Multi-day is selected) */}
+          {isMultiDayScheduleActive && (
+            <div className="rounded-xl border border-[#E2B544]/50 bg-[#FAF7F2] p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[13px] font-bold text-[#0B2A5B]">
+                    Day-Wise Floor &amp; A.C. Selection ({scheduleTotals.days.length} days)
+                  </div>
+                  <div className="text-[11.5px] text-[#5B6474]">
+                    Pick which floor(s) and whether A.C. is needed for each day individually.
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                {scheduleTotals.days.map((day, idx) => {
+                  const dayConflict = getHallDateConflict(
+                    day.dateISO,
+                    day.hall,
+                    bookings,
+                    tickets,
+                    editBooking?.id
+                  );
+                  return (
+                    <div
+                      key={day.dateISO}
+                      className={`rounded-xl border bg-white p-2.5 sm:px-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                        dayConflict.available ? "border-[#E5D9BF]" : "border-[#FECACA] bg-[#FEF2F2]/60"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[12.5px] font-bold text-[#0B2A5B]">
+                          Day {idx + 1} ·{" "}
+                          <span translate="no" className="notranslate">
+                            {formatShortDate(day.dateISO)}
+                          </span>
+                        </div>
+                        <div
+                          className={`text-[11px] font-semibold ${
+                            dayConflict.available ? "text-[#15803D]" : "text-[#C62828]"
+                          }`}
+                        >
+                          {dayConflict.available ? "Available" : dayConflict.reason}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <select
+                          aria-label={`Floor for Day ${idx + 1}`}
+                          value={day.hall}
+                          onChange={(e) => {
+                            const nextHall = e.target.value as HallName;
+                            setDayScheduleOverrides((prev) => ({
+                              ...prev,
+                              [day.dateISO]: { hall: nextHall, isAC: day.isAC },
+                            }));
+                            setFormError(null);
+                          }}
+                          className="h-9 rounded-lg border border-[#E5D9BF] bg-[#FAF7F2] px-2.5 text-[12.5px] font-semibold text-[#0B2A5B]"
+                        >
+                          {HALL_OPTIONS.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+
+                        <label className="inline-flex items-center gap-1.5 px-2.5 h-9 rounded-lg border border-[#E5D9BF] bg-[#FAF7F2] text-[12px] font-semibold text-[#0B2A5B] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={day.isAC}
+                            onChange={(e) => {
+                              const nextAC = e.target.checked;
+                              setDayScheduleOverrides((prev) => ({
+                                ...prev,
+                                [day.dateISO]: { hall: day.hall, isAC: nextAC },
+                              }));
+                            }}
+                            className="w-3.5 h-3.5 accent-[#0B2A5B]"
+                          />
+                          <span>With A.C.</span>
+                        </label>
+
+                        {!isFreeUse && (
+                          <span
+                            translate="no"
+                            className="notranslate text-[12.5px] font-extrabold text-[#0B2A5B] min-w-[72px] text-right"
+                          >
+                            ₹{day.dayTotal.toLocaleString("en-IN")}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[11.5px] font-semibold text-[#5B6474] mr-0.5">
@@ -1143,6 +1305,31 @@ export default function NewBookingForm({
                 Manual pricing unlocked — enter custom amounts for Hall Rent, A.C. Charges, and
                 Security Deposit above.
               </span>
+            ) : isMultiDayScheduleActive ? (
+              <span key="multiday-pricing-note" className="leading-relaxed">
+                <span>Multi-day schedule: </span>
+                <span translate="no" className="notranslate font-semibold text-[#0B2A5B]">
+                  {scheduleTotals.days
+                    .map(
+                      (d, idx) =>
+                        `Day ${idx + 1} (${d.hall === "Ground + First Floor" ? "2F" : "1F"}${d.isAC ? "+AC" : ""}): ₹${d.dayTotal.toLocaleString("en-IN")}`
+                    )
+                    .join(" + ")}
+                </span>
+                {" + Deposit "}
+                <span translate="no" className="notranslate font-semibold text-[#0B2A5B]">
+                  ₹{liveDefaultDeposit.toLocaleString("en-IN")}
+                </span>
+                {" = "}
+                <strong translate="no" className="notranslate text-[#0B2A5B]">
+                  ₹{totalCharge.toLocaleString("en-IN")}
+                </strong>
+                {". Electricity billed separately at "}
+                <strong translate="no" className="notranslate text-[#0B2A5B]">
+                  ₹{liveElectricityRate}/unit
+                </strong>
+                {"."}
+              </span>
             ) : (
               <span key="fixed-pricing-note" className="leading-relaxed">
                 <span>{floorCount === 2 ? "Double floor" : "Single floor"} </span>
@@ -1158,11 +1345,6 @@ export default function NewBookingForm({
                   </span>
                 ) : (
                   <span key="ac-off"> (Non-A.C.)</span>
-                )}
-                {totalDays > 1 && (
-                  <span translate="no" className="notranslate">
-                    {` × ${totalDays} days`}
-                  </span>
                 )}
                 {" + Deposit "}
                 <span translate="no" className="notranslate font-semibold text-[#0B2A5B]">

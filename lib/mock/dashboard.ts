@@ -44,6 +44,12 @@ export interface MoneyToCollectInfo {
 
 export type HallName = "Ground Floor" | "Ground + First Floor";
 
+export interface BookingDayScheduleItem {
+  dateISO: string;
+  hall: HallName;
+  isAC: boolean;
+}
+
 export interface BookingRecord {
   id: string;
   receiptNo: string;
@@ -54,6 +60,7 @@ export interface BookingRecord {
   phone: string;
   hall: HallName;
   isAC: boolean;
+  daySchedule?: BookingDayScheduleItem[];
   dateISO: string; // YYYY-MM-DD
   endDateISO?: string;
   dateLabel: string;

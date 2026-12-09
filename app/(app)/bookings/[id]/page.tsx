@@ -32,6 +32,7 @@ import AppLoading from "@/components/common/AppLoading";
 import {
   getTodayISO,
   formatBookingCode,
+  formatShortDate,
   getBookingBalance,
   getBookingElectricityCharge,
   getDayMonthParts,
@@ -785,6 +786,28 @@ function BookingDetailsInner({ booking }: { booking: BookingRecord }) {
                 {booking.status === "Cancelled" && booking.cancellationReason && (
                   <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-[12.5px] text-[#C62828] font-medium">
                     <strong>Cancellation reason:</strong> {booking.cancellationReason}
+                  </div>
+                )}
+                {booking.daySchedule && booking.daySchedule.length > 1 && (
+                  <div className="pt-2 border-t border-[#F1ECE1] space-y-1.5">
+                    <div className="text-[11.5px] font-bold text-[#0B2A5B] uppercase tracking-wide">
+                      Day-Wise Floor &amp; A.C. Schedule
+                    </div>
+                    <div className="space-y-1">
+                      {booking.daySchedule.map((dayItem, idx) => (
+                        <div
+                          key={dayItem.dateISO}
+                          className="flex items-center justify-between gap-2 text-[12px] px-2.5 py-1.5 rounded-lg bg-[#FAF7F2] border border-[#EFE4CC]"
+                        >
+                          <span className="notranslate font-semibold text-[#0B2A5B]">
+                            Day {idx + 1} · {formatShortDate(dayItem.dateISO)}
+                          </span>
+                          <span className="text-[#5B6474] font-medium">
+                            {dayItem.hall} · {dayItem.isAC ? "With A.C." : "Non-A.C."}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
               </section>

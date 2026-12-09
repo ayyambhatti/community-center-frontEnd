@@ -19,6 +19,7 @@ import {
   HALL_OPTIONS,
   STATUS_VISUALS,
   formatFullWeekdayDate,
+  getBookingHallForDate,
   getMultiDayIndex,
   getTodayISO,
   hallsConflict,
@@ -85,8 +86,8 @@ export default function CalendarPage() {
 
   const getEventsForDate = (iso: string) => {
     const dayBookings = bookings.filter((b) => {
-      const matchesHall = hallFilter === "All" || hallsConflict(b.hall, hallFilter);
-      return matchesHall && isDateInRange(iso, b.dateISO, b.endDateISO);
+      if (!isDateInRange(iso, b.dateISO, b.endDateISO)) return false;
+      return hallFilter === "All" || hallsConflict(getBookingHallForDate(b, iso), hallFilter);
     });
     const dayBlocks = tickets.filter((t) => {
       if (!t.blockHall || t.blockDateISO !== iso) return false;
@@ -110,8 +111,8 @@ export default function CalendarPage() {
     return bookings.find(
       (b) =>
         b.status !== "Cancelled" &&
-        hallsConflict(b.hall, blockLocation) &&
-        isDateInRange(blockDateISO, b.dateISO, b.endDateISO)
+        isDateInRange(blockDateISO, b.dateISO, b.endDateISO) &&
+        hallsConflict(getBookingHallForDate(b, blockDateISO), blockLocation)
     );
   }, [bookings, blockLocation, blockDateISO]);
 
@@ -735,7 +736,7 @@ export default function CalendarPage() {
                     (h) => hallFilter === "All" || hallsConflict(h, hallFilter)
                   ).map((hallName) => {
                     const hallBookings = selectedData.dayBookings.filter((b) =>
-                      hallsConflict(b.hall, hallName)
+                      hallsConflict(getBookingHallForDate(b, selectedDateISO), hallName)
                     );
                     const hallBlocks = selectedData.dayBlocks.filter((t) =>
                       hallsConflict(t.location, hallName)
