@@ -1,12 +1,26 @@
 "use client";
 
 import React, { Suspense } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import PropertyInspectionView from "@/components/features/PropertyInspectionView";
 
 function InspectionByIdContent() {
   const params = useParams<{ id: string }>();
-  return <PropertyInspectionView key={params.id} initialBookingId={params.id} />;
+  const searchParams = useSearchParams();
+  const modeParam = (searchParams.get("mode") || "").toLowerCase();
+  const initialMode =
+    modeParam === "before"
+      ? "Before Event"
+      : modeParam === "after"
+      ? "After Event"
+      : undefined;
+  return (
+    <PropertyInspectionView
+      key={`${params.id}-${initialMode || "default"}`}
+      initialBookingId={params.id}
+      initialMode={initialMode}
+    />
+  );
 }
 
 export default function InspectionDetailPage() {

@@ -124,6 +124,10 @@ export default function NewBookingForm({
   const [customerName, setCustomerName] = useState(
     editBooking?.applicantName || initialCustomer?.name || ""
   );
+  const [customerPhone, setCustomerPhone] = useState(
+    editBooking?.phone || initialCustomer?.phone || ""
+  );
+  const customerPhoneInputRef = useRef<HTMLInputElement>(null);
 
   const isPresetEventType = (val?: string) =>
     Boolean(val && EVENT_TYPES.includes(val as (typeof EVENT_TYPES)[number]) && val !== "Others");
@@ -419,6 +423,14 @@ export default function NewBookingForm({
       return;
     }
 
+    const trimmedCustomerPhone = customerPhone.trim();
+    if (trimmedCustomerPhone.replace(/\D/g, "").length < 10) {
+      setFormError("Please enter the customer's valid 10-digit mobile number.");
+      customerPhoneInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      customerPhoneInputRef.current?.focus();
+      return;
+    }
+
     if (effectivePaid > totalCharge) {
       setShowAdvanceErrorDialog(true);
       setFormError(
@@ -454,15 +466,15 @@ export default function NewBookingForm({
     ) {
       applicantId = editBooking.applicantId;
       applicantName = editBooking.applicantName;
-      phone = editBooking.phone;
+      phone = trimmedCustomerPhone || editBooking.phone;
     } else if (matchedApplicant) {
       applicantId = matchedApplicant.id;
       applicantName = matchedApplicant.name;
-      phone = matchedApplicant.phone;
+      phone = trimmedCustomerPhone || matchedApplicant.phone;
     } else {
       const createdApplicant = addApplicant({
         name: trimmedCustomerName,
-        phone: "",
+        phone: trimmedCustomerPhone,
         address: "Dhari, Gujarat",
         idProofMasked: "Verified at office",
         notes: "",
@@ -683,21 +695,53 @@ export default function NewBookingForm({
               <label className="block text-[12.5px] font-semibold text-[#14213D] mb-1.5">
                 Customer Name *
               </label>
-              <input aria-label="Customer Name"
+              <input
+                aria-label="Customer Name"
                 type="text"
                 required
                 value={customerName}
-                onChange={(e) => setCustomerName(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setCustomerName(val);
+                  if (!customerPhone.trim()) {
+                    const matched = applicants.find(
+                      (a) => a.name.trim().toLowerCase() === val.trim().toLowerCase()
+                    );
+                    if (matched?.phone) {
+                      setCustomerPhone(matched.phone);
+                    }
+                  }
+                }}
                 placeholder="Enter customer full name"
                 style={{ minHeight: "44px" }}
                 className="w-full rounded-xl border border-[#E5D9BF] bg-[#FAF7F2] px-3.5 text-[13.5px] text-[#0B2A5B] font-medium focus:outline-none focus:ring-2 focus:ring-[#E2B544]"
               />
             </div>
 
-            {eventTypeField}
+            <div>
+              <label className="block text-[12.5px] font-semibold text-[#14213D] mb-1.5">
+                Mobile Number *
+              </label>
+              <input
+                ref={customerPhoneInputRef}
+                aria-label="Mobile Number"
+                translate="no"
+                type="tel"
+                inputMode="tel"
+                required
+                maxLength={15}
+                value={customerPhone}
+                onChange={(e) => setCustomerPhone(e.target.value)}
+                placeholder="e.g. 9876543210"
+                style={{ minHeight: "44px" }}
+                className="notranslate w-full rounded-xl border border-[#E5D9BF] bg-[#FAF7F2] px-3.5 text-[13.5px] text-[#0B2A5B] font-medium focus:outline-none focus:ring-2 focus:ring-[#E2B544]"
+              />
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            {eventTypeField}
+
             <div>
               <label className="block text-[12.5px] font-semibold text-[#14213D] mb-1.5">
                 Hall / Venue *
@@ -715,7 +759,9 @@ export default function NewBookingForm({
                 ))}
               </select>
             </div>
+          </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-[12.5px] font-semibold text-[#14213D] mb-1.5">
                 Expected Guests
@@ -993,7 +1039,7 @@ export default function NewBookingForm({
                 min={0}
                 disabled={!isFreeUse}
                 placeholder="0"
-                blankWhenZero
+                blankWhenZero={isFreeUse}
                 value={isFreeUse ? manualHallRent : effectiveHallRent}
                 onValueChange={(val) => setManualHallRent(Math.max(0, val))}
                 onBlur={() => {
@@ -1014,7 +1060,7 @@ export default function NewBookingForm({
                 min={0}
                 disabled={!isFreeUse}
                 placeholder="0"
-                blankWhenZero
+                blankWhenZero={isFreeUse}
                 value={isFreeUse ? manualAcCharge : effectiveAcCharge}
                 onValueChange={(val) => {
                   const next = Math.max(0, val);
@@ -1039,7 +1085,7 @@ export default function NewBookingForm({
                 min={0}
                 disabled={!isFreeUse}
                 placeholder="0"
-                blankWhenZero
+                blankWhenZero={isFreeUse}
                 value={isFreeUse ? manualDeposit : effectiveDeposit}
                 onValueChange={(val) => setManualDeposit(Math.max(0, val))}
                 onBlur={() => {
@@ -1078,33 +1124,59 @@ export default function NewBookingForm({
             <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#C62828] text-[12.5px] font-semibold">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span>
-                Advance paid (₹{effectivePaid.toLocaleString("en-IN")}) cannot exceed total booking
-                amount (₹{totalCharge.toLocaleString("en-IN")}).
+                Advance paid (
+                <span translate="no" className="notranslate">
+                  ₹{effectivePaid.toLocaleString("en-IN")}
+                </span>
+                ) cannot exceed total booking amount (
+                <span translate="no" className="notranslate">
+                  ₹{totalCharge.toLocaleString("en-IN")}
+                </span>
+                ).
               </span>
             </div>
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-[#FAF7F2] border border-[#EFE4CC] text-[12px] text-[#5B6474]">
             {isFreeUse ? (
-              <span>
+              <span key="manual-pricing-note">
                 Manual pricing unlocked — enter custom amounts for Hall Rent, A.C. Charges, and
                 Security Deposit above.
               </span>
             ) : (
-              <span>
-                {floorCount === 2 ? "Double floor" : "Single floor"} ₹
-                {(floorCount * liveBaseRent).toLocaleString("en-IN")}
-                {isAC
-                  ? ` + A.C. ₹${(floorCount * liveAcSurcharge).toLocaleString("en-IN")}`
-                  : " (Non-A.C.)"}
-                {totalDays > 1 ? ` × ${totalDays} days` : ""} + Deposit ₹
-                {liveDefaultDeposit.toLocaleString("en-IN")} ={" "}
-                <strong className="text-[#0B2A5B]">
+              <span key="fixed-pricing-note" className="leading-relaxed">
+                <span>{floorCount === 2 ? "Double floor" : "Single floor"} </span>
+                <span translate="no" className="notranslate font-semibold text-[#0B2A5B]">
+                  ₹{(floorCount * liveBaseRent).toLocaleString("en-IN")}
+                </span>
+                {isAC ? (
+                  <span key="ac-on">
+                    {" + A.C. "}
+                    <span translate="no" className="notranslate font-semibold text-[#0B2A5B]">
+                      ₹{(floorCount * liveAcSurcharge).toLocaleString("en-IN")}
+                    </span>
+                  </span>
+                ) : (
+                  <span key="ac-off"> (Non-A.C.)</span>
+                )}
+                {totalDays > 1 && (
+                  <span translate="no" className="notranslate">
+                    {` × ${totalDays} days`}
+                  </span>
+                )}
+                {" + Deposit "}
+                <span translate="no" className="notranslate font-semibold text-[#0B2A5B]">
+                  ₹{liveDefaultDeposit.toLocaleString("en-IN")}
+                </span>
+                {" = "}
+                <strong translate="no" className="notranslate text-[#0B2A5B]">
                   ₹{totalCharge.toLocaleString("en-IN")}
                 </strong>
-                . Electricity billed separately at{" "}
-                <strong className="text-[#0B2A5B]">₹{liveElectricityRate}/unit</strong> (opening &amp;
-                closing meter recorded on event day, deducted from deposit).
+                {". Electricity billed separately at "}
+                <strong translate="no" className="notranslate text-[#0B2A5B]">
+                  ₹{liveElectricityRate}/unit
+                </strong>
+                {" (opening & closing meter recorded on event day, deducted from deposit)."}
               </span>
             )}
           </div>
@@ -1129,7 +1201,7 @@ export default function NewBookingForm({
 
             <div className="sm:hidden flex items-center justify-between px-4 py-3 rounded-xl bg-[#FEF5DD] border border-[#F4DD9D]">
               <span className="text-[13px] font-bold text-[#0B2A5B]">Balance Due</span>
-              <span className="text-[18px] font-extrabold text-[#0B2A5B]">
+              <span translate="no" className="notranslate text-[18px] font-extrabold text-[#0B2A5B]">
                 ₹{balanceDue.toLocaleString("en-IN")}
               </span>
             </div>
@@ -1403,8 +1475,15 @@ export default function NewBookingForm({
 
           <div className="space-y-2.5 text-[13px] border-b border-white/15 pb-3.5">
             <div className="flex justify-between text-white/85">
-              <span>Hall rent {totalDays > 1 ? `(${totalDays} days)` : ""}</span>
-              <span className="font-semibold text-white">
+              <span>
+                Hall rent{" "}
+                {totalDays > 1 ? (
+                  <span translate="no" className="notranslate">
+                    ({totalDays} days)
+                  </span>
+                ) : null}
+              </span>
+              <span translate="no" className="notranslate font-semibold text-white">
                 {effectiveHallRent === 0 && isFreeUse
                   ? "Free (₹0)"
                   : `₹${effectiveHallRent.toLocaleString("en-IN")}`}
@@ -1412,19 +1491,19 @@ export default function NewBookingForm({
             </div>
             <div className="flex justify-between text-white/85">
               <span>A.C. charges</span>
-              <span className="font-semibold text-white">
+              <span translate="no" className="notranslate font-semibold text-white">
                 ₹{effectiveAcCharge.toLocaleString("en-IN")}
               </span>
             </div>
             <div className="flex justify-between text-white/85">
               <span>Security deposit (refundable)</span>
-              <span className="font-semibold text-white">
+              <span translate="no" className="notranslate font-semibold text-white">
                 ₹{effectiveDeposit.toLocaleString("en-IN")}
               </span>
             </div>
             <div className="flex justify-between text-white/85">
               <span>{isEdit ? "Paid so far" : "Advance paid"}</span>
-              <span className="font-semibold text-white">
+              <span translate="no" className="notranslate font-semibold text-white">
                 − ₹{effectivePaid.toLocaleString("en-IN")}
               </span>
             </div>
@@ -1440,7 +1519,7 @@ export default function NewBookingForm({
 
           <div className="flex items-baseline justify-between">
             <span className="text-[13.5px] font-semibold text-white/90">Balance due</span>
-            <span className="text-[24px] font-extrabold text-[#F4CF6A]">
+            <span translate="no" className="notranslate text-[24px] font-extrabold text-[#F4CF6A]">
               ₹{balanceDue.toLocaleString("en-IN")}
             </span>
           </div>

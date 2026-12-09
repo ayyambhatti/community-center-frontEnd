@@ -21,6 +21,7 @@ import {
   Users,
   X,
   XCircle,
+  Zap,
   ZoomIn,
 } from "lucide-react";
 import { useDashboard } from "@/lib/context/DashboardContext";
@@ -32,6 +33,7 @@ import {
   getTodayISO,
   formatBookingCode,
   getBookingBalance,
+  getBookingElectricityCharge,
   getDayMonthParts,
   isDateInRange,
 } from "@/lib/utils/bookings";
@@ -129,6 +131,7 @@ function BookingDetailsInner({ booking }: { booking: BookingRecord }) {
   const [slipData, setSlipData] = useState<{ name: string; sizeKb: number; dataUrl: string } | null>(null);
   const [loadingSlip, setLoadingSlip] = useState(false);
   const [previewSlipOpen, setPreviewSlipOpen] = useState(false);
+  const [showClosureChecklist, setShowClosureChecklist] = useState(false);
 
   useEffect(() => {
     if (booking.slipPhoto?.dataUrl?.startsWith("data:image/")) {
@@ -176,7 +179,18 @@ function BookingDetailsInner({ booking }: { booking: BookingRecord }) {
     [refunds, booking.receiptNo]
   );
 
-  const totalCharge = booking.isFreeUse ? 0 : booking.rent + booking.deposit;
+  const hasMeterReadings =
+    booking.meterOpeningUnit !== undefined && booking.meterClosingUnit !== undefined;
+  const meterUnitsUsed = hasMeterReadings
+    ? Math.max(0, Number(booking.meterClosingUnit) - Number(booking.meterOpeningUnit))
+    : 0;
+  const electricityRate = Number(booking.electricityRatePerUnit ?? 15);
+  const electricityCharge = getBookingElectricityCharge(booking);
+  const preDone = Boolean(booking.preInspectionDone);
+  const postDone = Boolean(booking.postInspectionDone);
+  const meterDone = Boolean(booking.electricityWaived || booking.isFreeUse || hasMeterReadings);
+
+  const totalCharge = booking.isFreeUse ? 0 : booking.rent + booking.deposit + electricityCharge;
   const balance = getBookingBalance(booking);
   const collectedPct =
     totalCharge > 0 ? Math.min(100, Math.round((booking.paid / totalCharge) * 100)) : 100;
@@ -193,8 +207,6 @@ function BookingDetailsInner({ booking }: { booking: BookingRecord }) {
     const isCompleted = booking.status === "Completed";
     const isDepositSettled =
       relatedRefund?.status === "Refunded" || booking.depositStatus === "Refunded";
-    const preDone = Boolean(booking.preInspectionDone || isCompleted);
-    const postDone = Boolean(booking.postInspectionDone || isCompleted);
 
     if (isCancelled) {
       return [
@@ -604,7 +616,13 @@ function BookingDetailsInner({ booking }: { booking: BookingRecord }) {
               {booking.status === "Confirmed" && (
                 <button
                   type="button"
-                  onClick={() => updateBookingStatus(booking.id, "Completed")}
+                  onClick={() => {
+                    if (!preDone || !postDone || !meterDone) {
+                      setShowClosureChecklist(true);
+                      return;
+                    }
+                    updateBookingStatus(booking.id, "Completed");
+                  }}
                   className="px-3.5 py-1.5 rounded-xl bg-[#0B2A5B] text-white text-[12.5px] font-bold cursor-pointer"
                 >
                   Mark Event Completed
@@ -786,9 +804,9 @@ function BookingDetailsInner({ booking }: { booking: BookingRecord }) {
 
                 <div className="space-y-2 text-[13px]">
                   <Link
-                    href={`/inspections/${booking.receiptNo}`}
+                    href={`/inspections/${booking.receiptNo}?mode=before`}
                     className={`flex items-center justify-between px-3 py-2 rounded-xl border ${
-                      booking.preInspectionDone || booking.status === "Completed"
+                      preDone
                         ? "bg-[#ECFDF5] border-[#BBF7D0]"
                         : "bg-[#FAF7F2] border-[#EFE4CC]"
                     }`}
@@ -796,26 +814,28 @@ function BookingDetailsInner({ booking }: { booking: BookingRecord }) {
                     <span className="text-[#5B6474] font-medium">Pre-event inspection</span>
                     <span
                       className={`font-bold ${
-                        booking.preInspectionDone || booking.status === "Completed"
-                          ? "text-[#15803D]"
-                          : "text-[#0B2A5B]"
+                        preDone ? "text-[#15803D]" : "text-[#B45309]"
                       }`}
                     >
-                      {booking.preInspectionDone || booking.status === "Completed"
-                        ? "Passed 7/7"
-                        : "Pending"}
+                      {preDone ? "Passed 7/7" : "Pending"}
                     </span>
                   </Link>
 
                   <Link
-                    href={`/inspections/${booking.receiptNo}`}
-                    className="flex items-center justify-between px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#EFE4CC]"
+                    href={`/inspections/${booking.receiptNo}?mode=after`}
+                    className={`flex items-center justify-between px-3 py-2 rounded-xl border ${
+                      postDone
+                        ? "bg-[#ECFDF5] border-[#BBF7D0]"
+                        : "bg-[#FAF7F2] border-[#EFE4CC]"
+                    }`}
                   >
                     <span className="text-[#5B6474] font-medium">Post-event inspection</span>
-                    <span className="font-bold text-[#0B2A5B]">
-                      {booking.postInspectionDone || booking.status === "Completed"
-                        ? "Passed"
-                        : "After event"}
+                    <span
+                      className={`font-bold ${
+                        postDone ? "text-[#15803D]" : "text-[#B45309]"
+                      }`}
+                    >
+                      {postDone ? "Passed" : "Pending"}
                     </span>
                   </Link>
 
@@ -831,6 +851,79 @@ function BookingDetailsInner({ booking }: { booking: BookingRecord }) {
                 </div>
               </section>
             </div>
+
+            {/* Electricity Meter Units & Usage Section */}
+            <section
+              style={{
+                backgroundColor: "#FFFFFF",
+                border: "1.5px solid #EFE4CC",
+                borderRadius: "18px",
+                padding: "20px",
+              }}
+              className="space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Zap className="w-4 h-4 text-[#C9971C]" />
+                  <h3 style={{ color: "#0B2A5B", fontSize: "15.5px", fontWeight: 700 }}>
+                    Electricity Meter Units
+                  </h3>
+                </div>
+                <Link
+                  href={`/inspections/${booking.receiptNo}?mode=after`}
+                  className="text-[12.5px] font-bold text-[#0B2A5B] hover:text-[#C9971C]"
+                >
+                  {hasMeterReadings ? "Update meter →" : "Enter meter units →"}
+                </Link>
+              </div>
+
+              {booking.electricityWaived || booking.isFreeUse ? (
+                <div className="rounded-xl bg-[#ECFDF5] border border-[#BBF7D0] px-3.5 py-2.5 text-[13px] font-semibold text-[#15803D]">
+                  Electricity bill waived for this booking (₹0).
+                </div>
+              ) : hasMeterReadings ? (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[13px]">
+                  <div className="rounded-xl bg-[#FAF7F2] border border-[#EFE4CC] p-3">
+                    <div className="text-[11px] font-semibold text-[#5B6474]">Opening Unit</div>
+                    <div translate="no" className="notranslate text-[16px] font-extrabold text-[#0B2A5B] mt-0.5">
+                      {booking.meterOpeningUnit} kWh
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#FAF7F2] border border-[#EFE4CC] p-3">
+                    <div className="text-[11px] font-semibold text-[#5B6474]">Closing Unit</div>
+                    <div translate="no" className="notranslate text-[16px] font-extrabold text-[#0B2A5B] mt-0.5">
+                      {booking.meterClosingUnit} kWh
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#FAF7F2] border border-[#EFE4CC] p-3">
+                    <div className="text-[11px] font-semibold text-[#5B6474]">Units Used</div>
+                    <div translate="no" className="notranslate text-[16px] font-extrabold text-[#0B2A5B] mt-0.5">
+                      {meterUnitsUsed} units
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#FEF5DD] border border-[#F4DD9D] p-3">
+                    <div className="text-[11px] font-semibold text-[#8A6510]">
+                      Bill (@ <span translate="no" className="notranslate">₹{electricityRate}</span>/unit)
+                    </div>
+                    <div translate="no" className="notranslate text-[16px] font-extrabold text-[#0B2A5B] mt-0.5">
+                      ₹{electricityCharge.toLocaleString("en-IN")}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-xl bg-[#FEF3C7]/60 border border-[#FDE68A] px-3.5 py-3 flex flex-wrap items-center justify-between gap-2 text-[13px]">
+                  <span className="font-medium text-[#92400E]">
+                    Opening &amp; Closing electricity meter units have not been recorded yet.
+                  </span>
+                  <Link
+                    href={`/inspections/${booking.receiptNo}?mode=after`}
+                    className="px-3 py-1.5 rounded-lg bg-[#0B2A5B] text-white text-[12px] font-bold"
+                  >
+                    Record Units
+                  </Link>
+                </div>
+              )}
+            </section>
 
             {/* Physical Booking Slip Photo */}
             <section
@@ -1000,6 +1093,80 @@ function BookingDetailsInner({ booking }: { booking: BookingRecord }) {
           </aside>
         </div>
       </div>
+
+      {showClosureChecklist && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              role="dialog"
+              aria-modal="true"
+              className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/60 p-4"
+              onClick={() => setShowClosureChecklist(false)}
+            >
+              <div
+                className="bg-white rounded-2xl border border-[#EFE4CC] max-w-md w-full p-5 shadow-2xl space-y-4"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-[17px] font-bold text-[#0B2A5B]">
+                      Complete Inspections &amp; Meter First
+                    </h3>
+                    <p className="text-[12.5px] text-[#5B6474] mt-0.5">
+                      Pre-event inspection, post-event inspection, and electricity meter units are required before closing booking #{booking.receiptNo}.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowClosureChecklist(false)}
+                    className="p-1.5 rounded-lg text-[#5B6474] hover:bg-gray-100"
+                    aria-label="Close checklist modal"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="space-y-2 text-[13px]">
+                  <div className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-[#FAF7F2] border border-[#EFE4CC]">
+                    <span className="font-semibold text-[#0B2A5B]">1. Pre-Event Inspection</span>
+                    <span className={`font-bold ${preDone ? "text-[#15803D]" : "text-[#B45309]"}`}>
+                      {preDone ? "Done" : "Pending"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-[#FAF7F2] border border-[#EFE4CC]">
+                    <span className="font-semibold text-[#0B2A5B]">2. Post-Event Inspection</span>
+                    <span className={`font-bold ${postDone ? "text-[#15803D]" : "text-[#B45309]"}`}>
+                      {postDone ? "Done" : "Pending"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-[#FAF7F2] border border-[#EFE4CC]">
+                    <span className="font-semibold text-[#0B2A5B]">3. Electricity Meter Units</span>
+                    <span className={`font-bold ${meterDone ? "text-[#15803D]" : "text-[#B45309]"}`}>
+                      {meterDone ? "Recorded" : "Missing"}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                  {!preDone && (
+                    <Link
+                      href={`/inspections/${booking.receiptNo}?mode=before`}
+                      className="px-3.5 py-2 rounded-xl border border-[#0B2A5B] text-[#0B2A5B] text-[12.5px] font-bold"
+                    >
+                      Pre-Event Inspection
+                    </Link>
+                  )}
+                  <Link
+                    href={`/inspections/${booking.receiptNo}?mode=after`}
+                    className="px-4 py-2 rounded-xl bg-[#0B2A5B] text-white text-[12.5px] font-bold"
+                  >
+                    Post-Event &amp; Electricity Meter
+                  </Link>
+                </div>
+              </div>
+            </div>,
+            document.body
+          )
+        : null}
     </PageShell>
   );
 }

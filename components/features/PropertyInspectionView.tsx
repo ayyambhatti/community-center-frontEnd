@@ -35,10 +35,12 @@ interface InspectionPhoto {
 
 interface PropertyInspectionViewProps {
   initialBookingId?: string;
+  initialMode?: "Before Event" | "After Event";
 }
 
 export default function PropertyInspectionView({
   initialBookingId = "",
+  initialMode,
 }: PropertyInspectionViewProps) {
   const {
     isHydrated,
@@ -138,6 +140,13 @@ export default function PropertyInspectionView({
   const [closurePaymentReference, setClosurePaymentReference] = useState<string>("");
 
   const patchTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const meterSectionRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (initialMode) {
+      setHallCheckMode(initialMode);
+    }
+  }, [initialMode, setHallCheckMode]);
 
   // Sync meter inputs whenever active booking changes
   useEffect(() => {
@@ -437,7 +446,25 @@ export default function PropertyInspectionView({
 
     if (meterInvalidOrder) {
       setSaveError("Closing meter reading cannot be less than Opening meter reading.");
+      meterSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
+    }
+
+    if (hallCheckMode === "After Event") {
+      if (!booking.preInspectionDone) {
+        setSaveError(
+          "Before-Event (Pre) Inspection must be completed first before closing this booking."
+        );
+        return;
+      }
+      const needsMeter = !electricityWaivedInput && !booking.isFreeUse;
+      if (needsMeter && (parsedOpening === null || parsedClosing === null)) {
+        setSaveError(
+          "Please enter both Opening and Closing Electricity Meter units (or check 'Waive Bill') before closing the booking."
+        );
+        meterSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+        return;
+      }
     }
 
     if (hallCheckMode === "After Event" && totalDeduction > booking.deposit) {
@@ -449,7 +476,11 @@ export default function PropertyInspectionView({
 
     setSavingInspection(true);
     try {
-      if (parsedOpening !== null || parsedClosing !== null) {
+      if (
+        parsedOpening !== null ||
+        parsedClosing !== null ||
+        electricityWaivedInput !== Boolean(booking.electricityWaived)
+      ) {
         await updateBookingMeter(booking.receiptNo, {
           openingUnit:
             parsedOpening !== null && Number.isFinite(parsedOpening) ? parsedOpening : undefined,
@@ -574,9 +605,23 @@ export default function PropertyInspectionView({
         </section>
 
         {saveError && (
-          <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-[#C62828] text-[13px] font-semibold flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{saveError}</span>
+          <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-[#C62828] text-[13px] font-semibold flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{saveError}</span>
+            </span>
+            {hallCheckMode === "After Event" && !booking.preInspectionDone && (
+              <button
+                type="button"
+                onClick={() => {
+                  setHallCheckMode("Before Event");
+                  setSaveError(null);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-[#0B2A5B] text-white text-[12px] font-bold cursor-pointer"
+              >
+                Switch to Before Event Inspection
+              </button>
+            )}
           </div>
         )}
 
@@ -587,15 +632,25 @@ export default function PropertyInspectionView({
               <span>
                 {hallCheckMode} inspection saved to DB for{" "}
                 <span className="notranslate">{formatBookingCode(booking.receiptNo)}</span>
-                {hallCheckMode === "After Event" ? " and synced with Deposit Refund." : "."}
+                {hallCheckMode === "After Event"
+                  ? " · Booking closed & synced with Deposit Refund."
+                  : "."}
               </span>
             </span>
-            <Link
-              href={`/deposits/${booking.receiptNo}`}
-              className="text-[#0B2A5B] underline font-bold"
-            >
-              Open Deposit Refund →
-            </Link>
+            <div className="flex flex-wrap items-center gap-3">
+              <Link
+                href={`/bookings/${booking.receiptNo}`}
+                className="text-[#0B2A5B] underline font-bold"
+              >
+                View Booking Details →
+              </Link>
+              <Link
+                href={`/deposits/${booking.receiptNo}`}
+                className="text-[#0B2A5B] underline font-bold"
+              >
+                Open Deposit Refund →
+              </Link>
+            </div>
           </div>
         )}
 
@@ -925,12 +980,18 @@ export default function PropertyInspectionView({
             </section>
 
             {/* Electricity Meter — Opening & Closing Units (Event-Day Billing) */}
-            <section className="bg-white rounded-2xl border border-[#EFE4CC] p-5 space-y-3.5 shadow-2xs">
-              <div className="flex items-center justify-between gap-2">
+            <section
+              ref={meterSectionRef}
+              className="bg-white rounded-2xl border border-[#EFE4CC] p-5 space-y-3.5 shadow-2xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Zap className="w-4 h-4 text-[#C9971C]" />
                   <h3 style={{ color: "#0B2A5B", fontSize: "16px", fontWeight: 700 }}>
                     Electricity Meter
+                    {hallCheckMode === "After Event" && !electricityWaivedInput && !booking.isFreeUse && (
+                      <span className="text-red-600"> *</span>
+                    )}
                   </h3>
                 </div>
                 <label className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#5B6474] cursor-pointer">
@@ -943,6 +1004,12 @@ export default function PropertyInspectionView({
                   <span>Waive Bill</span>
                 </label>
               </div>
+
+              {hallCheckMode === "After Event" && !electricityWaivedInput && !booking.isFreeUse && (
+                <p className="text-[11.5px] font-semibold text-[#8A6510] bg-[#FEF5DD]/60 border border-[#E2B544]/40 rounded-lg px-2.5 py-1.5">
+                  Mandatory before closing booking: enter both Opening &amp; Closing units (or check Waive Bill).
+                </p>
+              )}
 
               {lastMeterHint && lastMeterHint.bookingReceiptNo !== booking.receiptNo && (
                 <p className="text-[11.5px] text-[#5B6474]">

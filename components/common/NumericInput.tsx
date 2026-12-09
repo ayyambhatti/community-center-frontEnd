@@ -35,6 +35,7 @@ export default function NumericInput({
   onFocus,
   onBlur,
   inputMode,
+  className = "",
   ...rest
 }: NumericInputProps) {
   const formatDisplay = (num: number): string => {
@@ -125,6 +126,8 @@ export default function NumericInput({
   return (
     <input
       {...rest}
+      translate="no"
+      className={`notranslate ${className}`.trim()}
       type="text"
       inputMode={resolvedInputMode}
       value={text}
