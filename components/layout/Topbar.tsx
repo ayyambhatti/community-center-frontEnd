@@ -30,7 +30,7 @@ const ROUTE_TITLES: Array<{ prefix: string; title: string; subtitle: string }> =
   { prefix: "/maintenance/new", title: "New Maintenance Request", subtitle: "Tickets, quotes & calendar block" },
   { prefix: "/maintenance", title: "Maintenance Requests", subtitle: "Tickets, quotations & approvals" },
   { prefix: "/inspections", title: "Property Inspection", subtitle: "Before & after hall checklist" },
-  { prefix: "/attendance", title: "Attendance", subtitle: "GPS check-in & check-out" },
+  { prefix: "/attendance", title: "Attendance", subtitle: "Auto-tracked via sign in & sign out" },
   { prefix: "/applicants", title: "Booking Applicants", subtitle: "Customer details & dues" },
   { prefix: "/settings", title: "Admin Settings", subtitle: "Approvals, reports & users" },
   { prefix: "/approvals", title: "Approvals", subtitle: "Approve pending requests" },

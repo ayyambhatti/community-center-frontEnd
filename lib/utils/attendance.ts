@@ -235,9 +235,36 @@ export function buildConsolidatedDayEntries(
   const coveredKeys = new Set<string>();
 
   for (const [pKey, rawPunches] of byPerson.entries()) {
-    const punchesNewestFirst = sortAttendancePunchesNewestFirst(rawPunches);
+    const leaveLog = rawPunches.find((p) => p.status === "On Leave");
+    const workPunchesRaw = rawPunches.filter((p) => p.status !== "On Leave");
+    const effectiveRaw = workPunchesRaw.length > 0 ? workPunchesRaw : rawPunches;
+    const punchesNewestFirst = sortAttendancePunchesNewestFirst(effectiveRaw);
     const latest = punchesNewestFirst[0];
     const earliest = punchesNewestFirst[punchesNewestFirst.length - 1];
+
+    coveredKeys.add(pKey);
+    if (latest.userId) coveredKeys.add(latest.userId.toLowerCase());
+    if (latest.staffId) coveredKeys.add(latest.staffId.toLowerCase());
+
+    if (workPunchesRaw.length === 0 && leaveLog) {
+      result.push({
+        ...leaveLog,
+        checkInTime: "—",
+        checkOutTime: "—",
+        geoVerified: false,
+        distanceMeters: null,
+        latitude: null,
+        longitude: null,
+        status: "On Leave",
+        punchCount: 0,
+        punches: [],
+        workedMinutes: null,
+        workedHoursLabel: "On Leave",
+        isOngoing: false,
+      });
+      continue;
+    }
+
     const chronologicalPunches = [...punchesNewestFirst].reverse();
     const { totalMinutes, isOngoing } = calculateDayWorkedMinutes(
       chronologicalPunches,
@@ -251,10 +278,6 @@ export function buildConsolidatedDayEntries(
         p.longitude !== null &&
         p.longitude !== undefined
     );
-
-    coveredKeys.add(pKey);
-    if (latest.userId) coveredKeys.add(latest.userId.toLowerCase());
-    if (latest.staffId) coveredKeys.add(latest.staffId.toLowerCase());
 
     result.push({
       ...latest,

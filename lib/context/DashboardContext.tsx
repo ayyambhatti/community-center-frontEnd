@@ -14,7 +14,6 @@ import {
   CENTRE_COORDINATES,
   GEOFENCE_RADIUS_METERS,
   clearGeofenceOutState,
-  formatDistanceMeters,
   getGeofenceOutStorageKey,
 } from "@/lib/utils/geofence";
 import {
@@ -50,6 +49,7 @@ import {
   SessionLocationPingResult,
   StaffAttendanceLogEntry,
   StaffAttendanceRecord,
+  StaffLeaveRequestRecord,
   SystemUser,
   UserSessionRecord,
 } from "@/lib/mock/dashboard";
@@ -67,13 +67,6 @@ export interface MyAttendanceState {
   distanceMeters?: number | null;
   latitude?: number | null;
   longitude?: number | null;
-}
-
-export interface GeoCheckPayload {
-  distanceMeters: number;
-  latitude: number;
-  longitude: number;
-  withinFence: boolean;
 }
 
 export interface AdminAlertInput {
@@ -147,6 +140,7 @@ interface DashboardContextType {
   hallCheckItems: HallCheckItem[];
   staffAttendance: StaffAttendanceRecord[];
   staffAttendanceLogs: StaffAttendanceLogEntry[];
+  staffLeaveRequests: StaffLeaveRequestRecord[];
   myAttendance: MyAttendanceState;
   approvals: ApprovalItem[];
   notifications: NotificationRecord[];
@@ -210,7 +204,6 @@ interface DashboardContextType {
       electricityWaived?: boolean;
     }
   ) => Promise<{ booking: BookingRecord; unitsConsumed: number | null; electricityCharge: number }>;
-  toggleMyCheckIn: (geo?: GeoCheckPayload, overrideReason?: string) => Promise<void>;
   addAdminAlert: (input: AdminAlertInput) => void;
   decideApproval: (
     approvalId: string,
@@ -237,6 +230,11 @@ interface DashboardContextType {
   resetTestData: () => Promise<{ ok: boolean; error?: string; totalDeleted?: number }>;
   refreshSessions: () => Promise<void>;
   pingSessionLocation: (targetId: string) => Promise<SessionLocationPingResult>;
+  applyLeave: (input: {
+    leaveDateISO: string;
+    endDateISO?: string;
+    reason?: string;
+  }) => Promise<{ ok: boolean; message?: string; leaveRequest?: StaffLeaveRequestRecord }>;
   revokeSession: (sessionId: string) => Promise<{ ok: boolean; error?: string }>;
   revokeOtherSessions: () => Promise<{ ok: boolean; revokedCount?: number; error?: string }>;
   updateRolePermission: (
@@ -420,6 +418,7 @@ export function DashboardProvider({
   const [hallCheckItems, setHallCheckItems] = useState<HallCheckItem[]>(INITIAL_HALL_CHECK_ITEMS);
   const [staffAttendance, setStaffAttendance] = useState<StaffAttendanceRecord[]>([]);
   const [staffAttendanceLogs, setStaffAttendanceLogs] = useState<StaffAttendanceLogEntry[]>([]);
+  const [staffLeaveRequests, setStaffLeaveRequests] = useState<StaffLeaveRequestRecord[]>([]);
   const [sessions, setSessions] = useState<UserSessionRecord[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
   const revokingRedirectRef = useRef(false);
@@ -508,6 +507,9 @@ export function DashboardProvider({
       if (Array.isArray(d.staffAttendance)) {
         setStaffAttendance(d.staffAttendance);
       }
+      if (Array.isArray(d.staffLeaveRequests)) {
+        setStaffLeaveRequests(d.staffLeaveRequests);
+      }
       if (Array.isArray(d.staffAttendanceLogs)) {
         setStaffAttendanceLogs(d.staffAttendanceLogs);
         // Keep myAttendanceStore synced with backend logs for today (first check-in & latest check-out)
@@ -516,6 +518,7 @@ export function DashboardProvider({
           (d.staffAttendanceLogs as StaffAttendanceLogEntry[]).filter(
             (l) =>
               l.dateISO === todayKey &&
+              l.status !== "On Leave" &&
               ((l.userId && l.userId.toLowerCase() === userId.toLowerCase()) ||
                 l.staffId === `st-${userId}` ||
                 l.staffId === userId)
@@ -1743,164 +1746,37 @@ export function DashboardProvider({
     [bookings, refreshBootstrap]
   );
 
-  const toggleMyCheckIn = useCallback(
-    async (geo?: GeoCheckPayload, overrideReason?: string) => {
-      const now = getCurrentTimeLabel();
-      const userObj = users.find((u) => u.userId === userId);
-      const actor =
-        userObj?.name ||
-        userName ||
-        (role === "admin" ? "Trustee / Admin" : "Centre Manager");
-      const actorRoleTitle =
-        userObj?.role || (role === "admin" ? "Trustee / Admin" : "Centre Manager");
-      const checkingIn = !myAttendance.checkedIn;
-      const todayISO = getTodayISO();
-
-      const existingTodayForMe = sortAttendancePunchesNewestFirst(
-        staffAttendanceLogs.filter(
-          (l) =>
-            l.dateISO === todayISO &&
-            ((l.userId && l.userId.toLowerCase() === userId.toLowerCase()) ||
-              l.staffId === `st-${userId}` ||
-              l.staffId === userId ||
-              l.name.toLowerCase() === actor.toLowerCase())
-        )
-      );
-      const firstCheckInToday =
-        existingTodayForMe[existingTodayForMe.length - 1]?.checkInTime || now;
-
-      myAttendanceStore.set((prev) => {
-        if (!prev.checkedIn) {
-          return {
-            checkedIn: true,
-            checkInTime: firstCheckInToday,
-            checkOutTime: null,
-            geoVerified: geo?.withinFence ?? false,
-            distanceMeters: geo?.distanceMeters ?? null,
-            latitude: geo?.latitude ?? null,
-            longitude: geo?.longitude ?? null,
-          };
-        }
-        return {
-          checkedIn: false,
-          checkInTime: existingTodayForMe[existingTodayForMe.length - 1]?.checkInTime || prev.checkInTime,
-          checkOutTime: now,
-          geoVerified: geo?.withinFence ?? prev.geoVerified,
-          distanceMeters: geo?.distanceMeters ?? prev.distanceMeters,
-          latitude: geo?.latitude ?? prev.latitude,
-          longitude: geo?.longitude ?? prev.longitude,
-        };
-      });
-
-      // Update staffAttendance roster immediately in UI (preserving today's earliest check-in)
-      setStaffAttendance((prev) => {
-        const idx = prev.findIndex(
-          (s) => s.name.toLowerCase() === actor.toLowerCase() || s.id === `st-${userId}`
-        );
-        if (idx >= 0) {
-          const updated = [...prev];
-          updated[idx] = {
-            ...updated[idx],
-            checkInTime: checkingIn ? firstCheckInToday : updated[idx].checkInTime,
-            checkOutTime: checkingIn ? "—" : now,
-            geoVerified: geo?.withinFence ?? updated[idx].geoVerified,
-            status: "Present",
-          };
-          return updated;
-        }
-        return [
-          {
-            id: `st-${userId || Date.now()}`,
-            name: actor,
-            roleTitle: actorRoleTitle,
-            checkInTime: checkingIn ? firstCheckInToday : "—",
-            checkOutTime: checkingIn ? "—" : now,
-            geoVerified: geo?.withinFence ?? false,
-            status: "Present",
-            presentDays: 1,
-            lateDays: 0,
-            absentDays: 0,
-          },
-          ...prev,
-        ];
-      });
-
-      // Prepend to staffAttendanceLogs immediately so Admin/Manager views stay synced
-      if (checkingIn) {
-        setStaffAttendanceLogs((prev) => [
-          {
-            id: `attlog-${Date.now()}`,
-            staffId: `st-${userId}`,
-            userId,
-            dateISO: todayISO,
-            name: actor,
-            roleTitle: actorRoleTitle,
-            checkInTime: now,
-            checkOutTime: "—",
-            geoVerified: geo?.withinFence ?? false,
-            distanceMeters: geo?.distanceMeters ?? null,
-            latitude: geo?.latitude ?? null,
-            longitude: geo?.longitude ?? null,
-            status: "Present",
-            createdAt: new Date().toISOString(),
-          },
-          ...prev,
-        ]);
-      } else {
-        setStaffAttendanceLogs((prev) =>
-          prev.map((log) =>
-            log.dateISO === todayISO &&
-            log.checkOutTime === "—" &&
-            ((log.userId && log.userId.toLowerCase() === userId.toLowerCase()) ||
-              log.staffId === `st-${userId}` ||
-              log.staffId === userId ||
-              log.name.toLowerCase() === actor.toLowerCase())
-              ? { ...log, checkOutTime: now, checkOutReason: "manual" }
-              : log
-          )
-        );
-      }
-
-      const distLabel =
-        geo && typeof geo.distanceMeters === "number"
-          ? `${formatDistanceMeters(geo.distanceMeters)} from centre`
-          : "GPS verified";
-      const coordLabel =
-        geo && typeof geo.latitude === "number" && typeof geo.longitude === "number"
-          ? ` (${geo.latitude.toFixed(5)}, ${geo.longitude.toFixed(5)})`
-          : "";
-
-      addAdminAlert({
-        category: "Attendance",
-        title: `${actor} ${checkingIn ? "checked in" : "checked out"} · ${distLabel}`,
-        detail: `${actor} completed geo-verified ${checkingIn ? "check-in" : "check-out"} at ${now} (${distLabel}${coordLabel}).`,
-        href: "/attendance",
-        auditAction: `Geo-verified ${checkingIn ? "check-in" : "check-out"}`,
-      });
-
-      // Synchronize with backend API
+  const applyLeave = useCallback(
+    async (input: {
+      leaveDateISO: string;
+      endDateISO?: string;
+      reason?: string;
+    }): Promise<{ ok: boolean; message?: string; leaveRequest?: StaffLeaveRequestRecord }> => {
+      setWriteError(null);
       try {
-        const endpoint = checkingIn ? "/api/attendance/check-in" : "/api/attendance/check-out";
-        const res = await fetch(endpoint, {
+        const res = await fetch("/api/attendance/leaves", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            latitude: geo?.latitude,
-            longitude: geo?.longitude,
-            dateISO: todayISO,
-            overrideReason,
-          }),
+          body: JSON.stringify(input),
         });
+        const payload = await res.json().catch(() => null);
         if (!res.ok) {
-          const errPayload = await res.json().catch(() => null);
-          if (errPayload?.message) setWriteError(errPayload.message);
+          const msg = payload?.message || `Could not submit leave request (HTTP ${res.status}).`;
+          setWriteError(msg);
+          return { ok: false, message: msg };
+        }
+        if (payload?.leaveRequest) {
+          setStaffLeaveRequests((prev) => [payload.leaveRequest, ...prev]);
         }
         await refreshBootstrap();
-      } catch (err) {
-        console.error("Attendance API sync error:", err);
+        return { ok: true, leaveRequest: payload?.leaveRequest };
+      } catch {
+        const msg = "Network error submitting leave request.";
+        setWriteError(msg);
+        return { ok: false, message: msg };
       }
     },
-    [myAttendance.checkedIn, role, userId, userName, users, staffAttendanceLogs, addAdminAlert, refreshBootstrap]
+    [refreshBootstrap]
   );
 
   const decideApproval = useCallback(
@@ -2518,6 +2394,7 @@ export function DashboardProvider({
         hallCheckItems,
         staffAttendance,
         staffAttendanceLogs,
+        staffLeaveRequests,
         myAttendance,
         approvals,
         notifications,
@@ -2544,7 +2421,6 @@ export function DashboardProvider({
         setHallCheckItemStatus,
         saveInspectionToDepositRefund,
         updateBookingMeter,
-        toggleMyCheckIn,
         addAdminAlert,
         decideApproval,
         markAllNotificationsRead,
@@ -2559,6 +2435,7 @@ export function DashboardProvider({
         resetTestData,
         refreshSessions,
         pingSessionLocation,
+        applyLeave,
         revokeSession,
         revokeOtherSessions,
         updateRolePermission,

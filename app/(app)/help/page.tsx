@@ -36,11 +36,11 @@ const GUIDE_CONTENT: Record<HelpTab, { title: string; steps: string[] }> = {
     ],
   },
   attendance: {
-    title: "How to Mark Daily Attendance",
+    title: "How Daily Attendance Works",
     steps: [
-      "1. Open Attendance from the navigation menu.",
-      "2. Make sure Location Verified shows green (within 100m of the Centre).",
-      "3. Tap the big Check In Now button when arriving, and Check Out Now when leaving.",
+      "1. Sign in at the Community Centre with Location enabled — your Sign-In time is automatically counted as Punch In.",
+      "2. Open Attendance anytime to view your live hours, today's punches, and history.",
+      "3. When you Sign Out (or if auto-logged out after leaving premises for 15 minutes), your Sign-Out time is automatically counted as Punch Out.",
     ],
   },
 };

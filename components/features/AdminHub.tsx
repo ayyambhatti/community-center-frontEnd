@@ -461,7 +461,7 @@ function SettingsEditor({
           <div className="space-y-2 pt-1">
             <label className="flex items-center justify-between gap-3 rounded-xl bg-[#FAF7F2] border border-[#EFE4CC] px-3.5 py-2.5 cursor-pointer">
               <span className="text-[13px] font-semibold text-[#14213D]">
-                Require GPS check inside geo-fence for Check-In / Check-Out
+                Require GPS check inside geo-fence for Login, Attendance &amp; premises lock
               </span>
               <input
                 type="checkbox"
@@ -774,6 +774,7 @@ export default function AdminHub({
     refunds,
     tickets,
     staffAttendanceLogs,
+    staffLeaveRequests,
     users,
     sessions,
     refreshSessions,
@@ -1019,9 +1020,13 @@ export default function AdminHub({
             if (approvalTypeFilter === "Maintenance") {
               return ["Repair Cost", "Hall Block"].includes(item.type);
             }
-            return ["User Access", "Password Reset", "Customer Edit", "Attendance Override"].includes(
-              item.type
-            );
+            return [
+              "User Access",
+              "Password Reset",
+              "Customer Edit",
+              "Attendance Override",
+              "Leave Application",
+            ].includes(item.type);
           };
 
           const filteredApprovals = approvals.filter(matchesApprovalFilter);
@@ -1160,6 +1165,7 @@ export default function AdminHub({
                 applicants={applicants}
                 users={users}
                 staffAttendanceLogs={staffAttendanceLogs}
+                staffLeaveRequests={staffLeaveRequests}
               />
             </div>
           );

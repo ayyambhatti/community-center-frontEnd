@@ -127,6 +127,11 @@ const STATUS_STYLE_MAP: Record<
     color: "#C62828",
     border: "#FECACA",
   },
+  "On Leave": {
+    bg: "#E0F2FE",
+    color: "#0369A1",
+    border: "#BAE6FD",
+  },
 };
 
 export default function StatusBadge({ status }: { status: string }) {

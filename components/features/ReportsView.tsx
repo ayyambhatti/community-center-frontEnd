@@ -181,7 +181,13 @@ export default function ReportsView() {
         a.checkOutTime,
         a.workedHoursLabel,
         String(a.punchCount),
-        a.status === "Absent" ? "Absent" : a.geoVerified ? "Verified" : "Off-site",
+        a.status === "Absent"
+          ? "Absent"
+          : a.status === "On Leave"
+            ? "On Leave"
+            : a.geoVerified
+              ? "Verified"
+              : "Off-site",
         a.status,
       ]);
     } else {

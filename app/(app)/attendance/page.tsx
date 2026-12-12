@@ -4,21 +4,20 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
   Clock,
   Crosshair,
   Download,
   ExternalLink,
+  FileText,
   History,
   MapPin,
   RefreshCw,
   Search,
-  ShieldCheck,
-  UserCheck,
   Users,
   X,
-  AlertTriangle,
   ArrowRight,
   Bell,
   Calendar,
@@ -60,8 +59,7 @@ import {
 } from "@/lib/utils/geofence";
 
 type AttendanceFilterMode = "date" | "month" | "range" | "all";
-type StatusFilter = "All" | "Present" | "Late" | "Absent";
-type AdminViewTab = "register" | "my";
+type StatusFilter = "All" | "Present" | "Late" | "On Leave" | "Absent";
 type GeoStatus = "checking" | "verified" | "outside" | "denied" | "unavailable";
 
 interface GeoReadingState {
@@ -72,12 +70,6 @@ interface GeoReadingState {
   longitude: number | null;
   bearingRad: number;
   message: string;
-}
-
-interface GeoDialogState {
-  title: string;
-  message: string;
-  detail?: string;
 }
 
 function readBrowserGeolocation(
@@ -185,13 +177,12 @@ function LivePingBanner({
 }) {
   return (
     <div
-      className={`rounded-xl border px-3.5 py-2.5 text-[12px] flex flex-wrap items-center justify-between gap-2 ${
-        banner.result.autoClosedNow || banner.result.insidePremises === true
+      className={`rounded-xl border px-3.5 py-2.5 text-[12px] flex flex-wrap items-center justify-between gap-2 ${banner.result.autoClosedNow || banner.result.insidePremises === true
           ? "bg-[#ECFDF5] border-[#BBF7D0] text-[#15803D]"
           : banner.result.insidePremises === false
             ? "bg-red-50 border-red-200 text-[#C62828]"
             : "bg-amber-50 border-amber-200 text-amber-900"
-      }`}
+        }`}
     >
       <div className="min-w-0 space-y-0.5">
         <div className="font-semibold">
@@ -250,19 +241,17 @@ export default function AttendancePage() {
     userName,
     users,
     myAttendance,
-    toggleMyCheckIn,
     staffAttendance,
     staffAttendanceLogs,
+    staffLeaveRequests,
     notifications,
-    addAdminAlert,
     systemSettings,
-    hasPermission,
     pingSessionLocation,
+    applyLeave,
+    decideApproval,
     revokeSession,
   } = useDashboard();
   const isAdmin = role === "admin";
-  const canPunchAttendance = hasPermission("Attendance", "canCreate");
-  const actorLabel = isAdmin ? "Admin" : "Manager";
   const targetLat = systemSettings.geofenceLatitude;
   const targetLon = systemSettings.geofenceLongitude;
   const radiusMeters = systemSettings.geofenceRadiusMeters;
@@ -271,7 +260,6 @@ export default function AttendancePage() {
   const currentMonth = todayISO.slice(0, 7);
 
   const [clockText, setClockText] = useState(() => getIstTimeLabel());
-  const [adminTab, setAdminTab] = useState<AdminViewTab>("register");
   const [expandedPunchIds, setExpandedPunchIds] = useState<Record<string, boolean>>({});
   const [selectedHistoryPerson, setSelectedHistoryPerson] = useState<RosterPerson | null>(null);
   const togglePunchDetails = useCallback((rowId: string) => {
@@ -286,14 +274,21 @@ export default function AttendancePage() {
     bearingRad: 0.78,
     message: "Checking live GPS location...",
   });
-  const [isVerifyingAction, setIsVerifyingAction] = useState(false);
-  const [geoDialog, setGeoDialog] = useState<GeoDialogState | null>(null);
   const [pingBusyKey, setPingBusyKey] = useState<string | null>(null);
   const [livePingBanner, setLivePingBanner] = useState<{
     key: string;
     name: string;
     result: SessionLocationPingResult;
   } | null>(null);
+
+  // Leave application state
+  const [leaveDate, setLeaveDate] = useState(todayISO);
+  const [leaveEndDate, setLeaveEndDate] = useState(todayISO);
+  const [showMultiDayLeave, setShowMultiDayLeave] = useState(false);
+  const [leaveReason, setLeaveReason] = useState("");
+  const [leaveSubmitting, setLeaveSubmitting] = useState(false);
+  const [leaveFeedback, setLeaveFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [leaveDecisionBusyId, setLeaveDecisionBusyId] = useState<string | null>(null);
 
   const handleSignOutFromPingBanner = useCallback(
     async (sid: string, key: string, name: string) => {
@@ -366,94 +361,6 @@ export default function AttendancePage() {
     setGeoReading(reading);
   }, [targetLat, targetLon, radiusMeters]);
 
-  const handleCheckInOut = useCallback(async () => {
-    const actionVerb = myAttendance.checkedIn ? "check out" : "check in";
-    setIsVerifyingAction(true);
-    setGeoReading((prev) => ({
-      ...prev,
-      status: "checking",
-      message: `Verifying GPS before ${actionVerb}...`,
-    }));
-
-    const reading = await readBrowserGeolocation(targetLat, targetLon, radiusMeters);
-    setGeoReading(reading);
-    setIsVerifyingAction(false);
-
-    if (!systemSettings.requireGpsForCheckIn) {
-      toggleMyCheckIn(
-        reading.distanceMeters !== null && reading.latitude !== null && reading.longitude !== null
-          ? {
-              distanceMeters: reading.distanceMeters,
-              latitude: reading.latitude,
-              longitude: reading.longitude,
-              withinFence: reading.status === "verified",
-            }
-          : undefined
-      );
-      return;
-    }
-
-    if (
-      reading.status === "verified" &&
-      reading.distanceMeters !== null &&
-      reading.latitude !== null &&
-      reading.longitude !== null
-    ) {
-      toggleMyCheckIn({
-        distanceMeters: reading.distanceMeters,
-        latitude: reading.latitude,
-        longitude: reading.longitude,
-        withinFence: true,
-      });
-      return;
-    }
-
-    if (
-      reading.status === "outside" &&
-      reading.distanceMeters !== null &&
-      reading.latitude !== null &&
-      reading.longitude !== null
-    ) {
-      const distText = formatDistanceMeters(reading.distanceMeters);
-      addAdminAlert({
-        category: "Attendance",
-        title: `Geo-fence alert — ${actorLabel} outside ${radiusMeters} m radius`,
-        detail: `${actorLabel} attempted to ${actionVerb} ${distText} away from centre (limit ${radiusMeters} m) · GPS ${reading.latitude.toFixed(5)}, ${reading.longitude.toFixed(5)}.`,
-        href: "/attendance",
-        auditAction: `Blocked out-of-fence ${actionVerb}`,
-      });
-      setGeoDialog({
-        title: `Outside Geo-Fence (${radiusMeters} m Limit)`,
-        message: `You are ${distText} from ${systemSettings.centreName}. Move within ${radiusMeters} m of the centre to ${actionVerb}.`,
-        detail: "This blocked attempt has been alerted to Admin.",
-      });
-      return;
-    }
-
-    addAdminAlert({
-      category: "Attendance",
-      title: `GPS alert — ${actorLabel} ${actionVerb} blocked`,
-      detail: `${actorLabel} attempted to ${actionVerb}, but ${reading.message}`,
-      href: "/attendance",
-      auditAction: `Blocked ${actionVerb} (${reading.status})`,
-    });
-    setGeoDialog({
-      title: "GPS Location Required",
-      message: reading.message,
-      detail: "Please enable location permission on this device and retry. Admin has been alerted.",
-    });
-  }, [
-    myAttendance.checkedIn,
-    toggleMyCheckIn,
-    addAdminAlert,
-    actorLabel,
-    targetLat,
-    targetLon,
-    radiusMeters,
-    systemSettings.requireGpsForCheckIn,
-    systemSettings.centreName,
-  ]);
-
   // Use live backend attendance logs directly (avoid falling back to demo mock rows)
   const allAttendanceLogs = useMemo<StaffAttendanceLogEntry[]>(() => {
     return staffAttendanceLogs;
@@ -490,13 +397,29 @@ export default function AttendancePage() {
           const monthStart = `${selectedMonth}-01`;
           const monthEnd = `${selectedMonth}-${String(lastDay).padStart(2, "0")}`;
           const cappedEnd = monthEnd > todayISO ? todayISO : monthEnd;
-          targetDates = enumerateDatesDesc(monthStart, cappedEnd, 31);
+          const dateSet = new Set(
+            monthStart <= cappedEnd ? enumerateDatesDesc(monthStart, cappedEnd, 31) : []
+          );
+          for (const l of allAttendanceLogs) {
+            if (l.dateISO >= monthStart && l.dateISO <= monthEnd) {
+              dateSet.add(l.dateISO);
+            }
+          }
+          targetDates = Array.from(dateSet).sort((a, b) => b.localeCompare(a));
         }
       }
     } else if (filterMode === "range") {
       if (fromDate && toDate) {
         const cappedEnd = toDate > todayISO ? todayISO : toDate;
-        targetDates = enumerateDatesDesc(fromDate, cappedEnd, 62);
+        const dateSet = new Set(
+          fromDate <= cappedEnd ? enumerateDatesDesc(fromDate, cappedEnd, 62) : []
+        );
+        for (const l of allAttendanceLogs) {
+          if (l.dateISO >= fromDate && l.dateISO <= toDate) {
+            dateSet.add(l.dateISO);
+          }
+        }
+        targetDates = Array.from(dateSet).sort((a, b) => b.localeCompare(a));
       }
     } else {
       const uniqueSet = new Set(allAttendanceLogs.map((l) => l.dateISO));
@@ -541,6 +464,7 @@ export default function AttendancePage() {
       All: calendarFilteredLogs.length,
       Present: calendarFilteredLogs.filter((e) => e.status === "Present").length,
       Late: calendarFilteredLogs.filter((e) => e.status === "Late").length,
+      "On Leave": calendarFilteredLogs.filter((e) => e.status === "On Leave").length,
       Absent: calendarFilteredLogs.filter((e) => e.status === "Absent").length,
     };
   }, [calendarFilteredLogs]);
@@ -564,6 +488,7 @@ export default function AttendancePage() {
         entries,
         presentCount: entries.filter((e) => e.status === "Present").length,
         lateCount: entries.filter((e) => e.status === "Late").length,
+        onLeaveCount: entries.filter((e) => e.status === "On Leave").length,
         absentCount: entries.filter((e) => e.status === "Absent").length,
       }));
   }, [adminVisibleLogs]);
@@ -605,6 +530,7 @@ export default function AttendancePage() {
           (r) => r.status === "Present" || r.status === "Late"
         ).length;
         const lateDays = periodEntries.filter((r) => r.status === "Late").length;
+        const onLeaveDays = periodEntries.filter((r) => r.status === "On Leave").length;
         let totalMinutes = 0;
         let hasDur = false;
         let hasOngoing = false;
@@ -616,7 +542,8 @@ export default function AttendancePage() {
           if (r.isOngoing) hasOngoing = true;
         }
 
-        const currentStatus: "Present" | "Late" | "Absent" = refEntry?.status || "Absent";
+        const currentStatus: "Present" | "Late" | "Absent" | "On Leave" =
+          refEntry?.status || "Absent";
 
         return {
           person,
@@ -628,6 +555,7 @@ export default function AttendancePage() {
           geoVerified: refEntry?.geoVerified || false,
           presentDays,
           lateDays,
+          onLeaveDays,
           totalDays: periodEntries.length,
           periodHoursLabel: hasDur ? formatWorkedDuration(totalMinutes, hasOngoing) : "0m",
         };
@@ -672,31 +600,88 @@ export default function AttendancePage() {
     };
   }, [users, userId, userName, role]);
 
-  const myTodayPunches = useMemo<StaffAttendanceLogEntry[]>(() => {
-    const todayPunches = (logsByDate.get(todayISO) || []).filter(
+  const myTodayLogs = useMemo<StaffAttendanceLogEntry[]>(() => {
+    return (logsByDate.get(todayISO) || []).filter(
       (l) =>
         (l.userId && l.userId.toLowerCase() === userId.toLowerCase()) ||
         l.staffId === `st-${userId}` ||
         l.staffId === userId ||
         (userName && l.name.toLowerCase() === userName.toLowerCase())
     );
-    return [...sortAttendancePunchesNewestFirst(todayPunches)].reverse();
   }, [logsByDate, todayISO, userId, userName]);
 
+  const myTodayPunches = useMemo<StaffAttendanceLogEntry[]>(() => {
+    const workPunches = myTodayLogs.filter((l) => l.status !== "On Leave");
+    return [...sortAttendancePunchesNewestFirst(workPunches)].reverse();
+  }, [myTodayLogs]);
+
   const myTodaySummary = useMemo(() => {
+    const isTodayOnLeave =
+      myTodayPunches.length === 0 && myTodayLogs.some((l) => l.status === "On Leave");
+    if (isTodayOnLeave) {
+      return {
+        status: "On Leave" as const,
+        hoursLabel: "On Leave",
+      };
+    }
     const { totalMinutes, isOngoing } = calculateDayWorkedMinutes(
       myTodayPunches,
       todayISO,
       todayISO
     );
     const hasLate = myTodayPunches.some((p) => p.status === "Late");
-    const status: "Present" | "Late" | "Absent" =
+    const status: "Present" | "Late" | "Absent" | "On Leave" =
       myTodayPunches.length === 0 ? "Absent" : hasLate ? "Late" : "Present";
     return {
       status,
       hoursLabel: formatWorkedDuration(totalMinutes, isOngoing),
     };
-  }, [myTodayPunches, todayISO]);
+  }, [myTodayLogs, myTodayPunches, todayISO]);
+
+  const myLeaveRequests = useMemo(
+    () =>
+      staffLeaveRequests.filter(
+        (lr) =>
+          (lr.userId && lr.userId.toLowerCase() === userId.toLowerCase()) ||
+          lr.staffId === `st-${userId}` ||
+          lr.staffId === myRosterPerson.staffId ||
+          lr.name.trim().toLowerCase() === myRosterPerson.name.trim().toLowerCase()
+      ),
+    [staffLeaveRequests, userId, myRosterPerson.staffId, myRosterPerson.name]
+  );
+
+  const handleSubmitLeaveApplication = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!leaveDate || leaveSubmitting) return;
+      const effectiveEnd = showMultiDayLeave && leaveEndDate ? leaveEndDate : leaveDate;
+      setLeaveFeedback(null);
+      setLeaveSubmitting(true);
+      const res = await applyLeave({
+        leaveDateISO: leaveDate,
+        endDateISO: effectiveEnd,
+        reason: leaveReason.trim() || undefined,
+      });
+      setLeaveSubmitting(false);
+      if (res.ok) {
+        setLeaveReason("");
+        setShowMultiDayLeave(false);
+        setLeaveEndDate(leaveDate);
+        setLeaveFeedback({
+          ok: true,
+          text: isAdmin
+            ? "Leave recorded and reflected in attendance status."
+            : "Leave application submitted for Admin approval.",
+        });
+      } else {
+        setLeaveFeedback({
+          ok: false,
+          text: res.message || "Could not submit leave application.",
+        });
+      }
+    },
+    [leaveDate, leaveEndDate, showMultiDayLeave, leaveReason, leaveSubmitting, applyLeave, isAdmin]
+  );
 
   const modalInitialRange = useMemo(() => {
     if (filterMode === "range") {
@@ -823,10 +808,10 @@ export default function AttendancePage() {
       geoReading.distanceMeters <= radiusMeters
         ? (geoReading.distanceMeters / Math.max(1, radiusMeters)) * (fenceCircleRadius - 12)
         : fenceCircleRadius +
-          Math.min(
-            maxVisualRadius - fenceCircleRadius + 16,
-            8 + Math.log10(Math.max(1, geoReading.distanceMeters - radiusMeters)) * 6
-          );
+        Math.min(
+          maxVisualRadius - fenceCircleRadius + 16,
+          8 + Math.log10(Math.max(1, geoReading.distanceMeters - radiusMeters)) * 6
+        );
     return {
       x: Math.round(Math.sin(geoReading.bearingRad) * normalized),
       y: Math.round(-Math.cos(geoReading.bearingRad) * normalized),
@@ -887,7 +872,7 @@ export default function AttendancePage() {
           <button
             type="button"
             onClick={handleRefreshGps}
-            disabled={isGeoChecking || isVerifyingAction}
+            disabled={isGeoChecking}
             className="absolute top-2.5 right-3 px-2.5 py-1 rounded-lg bg-white/95 border border-[#D5DEC8] text-[11px] font-bold text-[#0B2A5B] inline-flex items-center gap-1 hover:border-[#E2B544] cursor-pointer disabled:opacity-60 shadow-2xs z-10"
           >
             <RefreshCw className={`w-3 h-3 ${isGeoChecking ? "animate-spin" : ""}`} />
@@ -895,13 +880,12 @@ export default function AttendancePage() {
           </button>
 
           <div
-            className={`relative w-32 h-32 rounded-full border-2 border-dashed flex items-center justify-center transition-colors ${
-              isGeoVerified
+            className={`relative w-32 h-32 rounded-full border-2 border-dashed flex items-center justify-center transition-colors ${isGeoVerified
                 ? "border-[#15803D] bg-[#15803D]/10"
                 : isGeoChecking
                   ? "border-[#C9971C] bg-[#C9971C]/10"
                   : "border-[#C62828] bg-[#C62828]/10"
-            }`}
+              }`}
           >
             <div
               title={CENTRE_COORDINATES.dmsLabel}
@@ -915,9 +899,8 @@ export default function AttendancePage() {
                 style={{
                   transform: `translate(${radarDotOffset.x}px, ${radarDotOffset.y}px)`,
                 }}
-                className={`w-4 h-4 rounded-full border-2 border-white shadow-md absolute transition-transform duration-300 ${
-                  isGeoVerified ? "bg-[#E2B544]" : "bg-[#C62828]"
-                }`}
+                className={`w-4 h-4 rounded-full border-2 border-white shadow-md absolute transition-transform duration-300 ${isGeoVerified ? "bg-[#E2B544]" : "bg-[#C62828]"
+                  }`}
                 title={geoReading.message}
               />
             )}
@@ -976,85 +959,29 @@ export default function AttendancePage() {
         )}
       </div>
 
-      {canPunchAttendance ? (
-        <div className="space-y-2">
-          <button
-            type="button"
-            onClick={handleCheckInOut}
-            disabled={isVerifyingAction}
-            style={{
-              minHeight: "48px",
-              background: myAttendance.checkedIn ? "#C62828" : "#0B2A5B",
-              color: "#FFFFFF",
-              borderRadius: "12px",
-            }}
-            className="interactive-btn w-full text-[14.5px] font-bold cursor-pointer disabled:opacity-70"
-          >
-            {isVerifyingAction
-              ? "Verifying GPS location..."
-              : myAttendance.checkedIn
-                ? "Check Out"
-                : "Check In"}
-          </button>
-
-          <p className="text-[11px] text-[#5B6474] text-center">
-            Check-ins &amp; geo-fence alerts are sent directly to Admin.
-          </p>
-        </div>
-      ) : (
-        <div className="rounded-xl bg-[#FAF7F2] border border-[#EFE4CC] px-3 py-2.5 text-[12px] text-[#5B6474] text-center">
-          Attendance punch-in/out is view-only for your role.
-        </div>
-      )}
+      <div className="rounded-xl bg-[#FAF7F2] border border-[#EFE4CC] px-3.5 py-2.5 text-[12px] text-[#5B6474] text-center leading-relaxed">
+        Attendance is tracked automatically: <strong className="text-[#0B2A5B]">Sign In</strong> counts as Punch In, and <strong className="text-[#0B2A5B]">Sign Out</strong> (or 15-min off-premises auto-logout) counts as Punch Out.
+      </div>
     </section>
   );
 
   return (
     <PageShell hideHeader>
       <div className="space-y-5">
-        {/* Heading + Admin View Switcher */}
+        {/* Heading */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="text-[12px] font-medium text-[#5B6474]">
               {isAdmin
                 ? "Admin · Staff attendance register, calendar filters & reports"
-                : "Facility · GPS check-in & check-out"}
+                : "Auto-tracked via Sign In & Sign Out"}
             </div>
             <h1 style={{ color: "#0B2A5B", fontSize: "23px", fontWeight: 700 }}>Attendance</h1>
           </div>
-
-          {isAdmin && (
-            <div className="bg-white rounded-xl border border-[#EFE4CC] p-1 inline-flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setAdminTab("register")}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-[12.5px] font-bold cursor-pointer transition-all ${
-                  adminTab === "register"
-                    ? "bg-[#0B2A5B] text-white shadow-xs"
-                    : "text-[#14213D] hover:bg-[#FAF5EB]"
-                }`}
-              >
-                <ShieldCheck className="w-3.5 h-3.5" />
-                <span>Attendance List</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setAdminTab("my")}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-[12.5px] font-bold cursor-pointer transition-all ${
-                  adminTab === "my"
-                    ? "bg-[#0B2A5B] text-white shadow-xs"
-                    : "text-[#14213D] hover:bg-[#FAF5EB]"
-                }`}
-              >
-                <UserCheck className="w-3.5 h-3.5" />
-                <span>My Check-in</span>
-              </button>
-            </div>
-          )}
         </div>
 
         {/* ADMIN FULL REGISTER VIEW (Desktop & Mobile) */}
-        {isAdmin && adminTab === "register" ? (
+        {isAdmin ? (
           <div className="space-y-4">
             {/* Active Geo-fence Summary & Admin Geo-fence Alerts */}
             <div className="bg-white rounded-2xl border border-[#EFE4CC] p-4 space-y-3 shadow-2xs">
@@ -1094,18 +1021,17 @@ export default function AttendancePage() {
               {attendanceAdminAlerts.length > 0 && (
                 <div className="pt-2.5 border-t border-[#F1ECE1] space-y-2">
                   <div className="text-[11.5px] font-bold text-[#5B6474] uppercase tracking-wide">
-                    Recent Geo-fence &amp; Check-in Alerts
+                    Recent Geo-fence &amp; Attendance Alerts
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                     {attendanceAdminAlerts.slice(0, 4).map((alert) => (
                       <div
                         key={alert.id}
-                        className={`rounded-xl border px-3 py-2 text-[12px] ${
-                          alert.title.toLowerCase().includes("outside") ||
-                          alert.title.toLowerCase().includes("blocked")
+                        className={`rounded-xl border px-3 py-2 text-[12px] ${alert.title.toLowerCase().includes("outside") ||
+                            alert.title.toLowerCase().includes("blocked")
                             ? "bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]"
                             : "bg-[#FAF7F2] border-[#EFE4CC] text-[#14213D]"
-                        }`}
+                          }`}
                       >
                         <div className="font-bold">{alert.title}</div>
                         <div className="text-[11px] opacity-85 mt-0.5">{alert.detail}</div>
@@ -1136,11 +1062,10 @@ export default function AttendancePage() {
                       key={opt.id}
                       type="button"
                       onClick={() => setFilterMode(opt.id)}
-                      className={`px-3 py-1.5 rounded-lg text-[12px] font-bold cursor-pointer border transition-all ${
-                        filterMode === opt.id
+                      className={`px-3 py-1.5 rounded-lg text-[12px] font-bold cursor-pointer border transition-all ${filterMode === opt.id
                           ? "bg-[#0B2A5B] text-white border-[#0B2A5B]"
                           : "bg-[#FAF7F2] text-[#14213D] border-[#EFE4CC] hover:border-[#E2B544]"
-                      }`}
+                        }`}
                     >
                       {opt.label}
                     </button>
@@ -1163,23 +1088,16 @@ export default function AttendancePage() {
                         <input
                           type="date"
                           value={selectedDate}
-                          max={todayISO}
                           onChange={(e) => setSelectedDate(e.target.value)}
                           aria-label="Select attendance date"
                           className="h-9 rounded-lg border border-[#E5D9BF] bg-[#FAF7F2] px-2.5 text-[12.5px] font-semibold text-[#0B2A5B] focus:outline-none focus:ring-2 focus:ring-[#E2B544]"
                         />
                         <button
                           type="button"
-                          onClick={() =>
-                            setSelectedDate((prev) => {
-                              const next = shiftDateISO(prev, 1);
-                              return next > todayISO ? todayISO : next;
-                            })
-                          }
-                          disabled={selectedDate >= todayISO}
+                          onClick={() => setSelectedDate((prev) => shiftDateISO(prev, 1))}
                           aria-label="Next day"
                           title="Next day"
-                          className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-[#E5D9BF] bg-[#FAF7F2] text-[#0B2A5B] hover:border-[#E2B544] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                          className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-[#E5D9BF] bg-[#FAF7F2] text-[#0B2A5B] hover:border-[#E2B544] cursor-pointer"
                         >
                           <ChevronRight className="w-4 h-4" />
                         </button>
@@ -1229,7 +1147,6 @@ export default function AttendancePage() {
                         <input
                           type="date"
                           value={fromDate}
-                          max={todayISO}
                           onChange={(e) => setFromDate(e.target.value)}
                           aria-label="Attendance from date"
                           className="h-9 rounded-lg border border-[#E5D9BF] bg-[#FAF7F2] px-2 text-[12.5px] font-semibold text-[#0B2A5B] focus:outline-none focus:ring-2 focus:ring-[#E2B544]"
@@ -1238,7 +1155,6 @@ export default function AttendancePage() {
                         <input
                           type="date"
                           value={toDate}
-                          max={todayISO}
                           onChange={(e) => setToDate(e.target.value)}
                           aria-label="Attendance to date"
                           className="h-9 rounded-lg border border-[#E5D9BF] bg-[#FAF7F2] px-2 text-[12.5px] font-semibold text-[#0B2A5B] focus:outline-none focus:ring-2 focus:ring-[#E2B544]"
@@ -1272,24 +1188,22 @@ export default function AttendancePage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {(["All", "Present", "Late", "Absent"] as const).map((status) => {
+                  {(["All", "Present", "Late", "On Leave", "Absent"] as const).map((status) => {
                     const active = statusFilter === status;
                     return (
                       <button
                         key={status}
                         type="button"
                         onClick={() => setStatusFilter(status)}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-bold cursor-pointer border transition-all ${
-                          active
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-bold cursor-pointer border transition-all ${active
                             ? "bg-[#0B2A5B] text-white border-[#0B2A5B]"
                             : "bg-white text-[#14213D] border-[#EFE4CC] hover:border-[#E2B544]"
-                        }`}
+                          }`}
                       >
                         <span>{status}</span>
                         <span
-                          className={`px-1.5 py-0.5 rounded-full text-[10.5px] ${
-                            active ? "bg-[#E2B544] text-[#041535]" : "bg-[#FAF5EB] text-[#0B2A5B]"
-                          }`}
+                          className={`px-1.5 py-0.5 rounded-full text-[10.5px] ${active ? "bg-[#E2B544] text-[#041535]" : "bg-[#FAF5EB] text-[#0B2A5B]"
+                            }`}
                         >
                           {adminStatusCounts[status]}
                         </span>
@@ -1392,7 +1306,9 @@ export default function AttendancePage() {
               ) : (
                 <div className="divide-y divide-[#F1ECE1]">
                   {adminStaffDirectory.map((item) => {
-                    const isLivePunch = item.currentStatus !== "Absent" && item.checkOutTime === "—";
+                    const isLivePunch =
+                      (item.currentStatus === "Present" || item.currentStatus === "Late") &&
+                      item.checkOutTime === "—";
                     return (
                       <div
                         key={item.person.key}
@@ -1431,7 +1347,8 @@ export default function AttendancePage() {
                           <div className="text-left sm:text-right mr-1">
                             <div className="text-[11px] text-[#5B6474]">{periodLabel}</div>
                             <div className="notranslate text-[12.5px] font-bold text-[#0B2A5B]">
-                              {item.presentDays}/{item.totalDays} days · {item.periodHoursLabel}
+                              {item.presentDays}/{item.totalDays} days
+                              {item.onLeaveDays > 0 ? ` · ${item.onLeaveDays} leave` : ""} · {item.periodHoursLabel}
                             </div>
                           </div>
                           {isLivePunch && (
@@ -1463,6 +1380,91 @@ export default function AttendancePage() {
               )}
             </section>
 
+            {/* Admin Pending / Recent Leave Applications */}
+            {staffLeaveRequests.length > 0 && (
+              <section className="bg-white rounded-2xl border border-[#EFE4CC] p-4 sm:p-5 space-y-3 shadow-2xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <FileText className="w-4 h-4 text-[#C9971C]" />
+                    <h2 style={{ color: "#0B2A5B", fontSize: "16px", fontWeight: 700 }}>
+                      Leave Applications
+                    </h2>
+                    {staffLeaveRequests.filter((l) => l.status === "Pending").length > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold">
+                        {staffLeaveRequests.filter((l) => l.status === "Pending").length} Pending
+                      </span>
+                    )}
+                  </div>
+                  <Link
+                    href="/approvals"
+                    className="text-[12px] font-bold text-[#0B2A5B] hover:text-[#C9971C] inline-flex items-center gap-1"
+                  >
+                    <span>Open Approvals</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                </div>
+
+                <div className="divide-y divide-[#F1ECE1]">
+                  {staffLeaveRequests.slice(0, 8).map((lr) => {
+                    const dateText =
+                      lr.endDateISO && lr.endDateISO !== lr.leaveDateISO
+                        ? `${formatShortDate(lr.leaveDateISO)} – ${formatShortDate(lr.endDateISO)}`
+                        : formatShortDate(lr.leaveDateISO);
+                    return (
+                      <div
+                        key={lr.id}
+                        className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-bold text-[#0B2A5B] text-[14px]">{lr.name}</span>
+                            <span className="text-[11.5px] text-[#5B6474]">{lr.roleTitle}</span>
+                            <StatusBadge status={lr.status} />
+                          </div>
+                          <div className="text-[12.5px] font-semibold text-[#14213D]">
+                            Leave Date: <span className="notranslate">{dateText}</span>
+                          </div>
+                          {lr.reason && (
+                            <p className="text-[12px] text-[#5B6474]">Note: {lr.reason}</p>
+                          )}
+                        </div>
+                        {lr.status === "Pending" && lr.approvalId && (
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              disabled={leaveDecisionBusyId === lr.id}
+                              onClick={async () => {
+                                setLeaveDecisionBusyId(lr.id);
+                                await decideApproval(lr.approvalId as string, "Approved");
+                                setLeaveDecisionBusyId(null);
+                              }}
+                              className="px-3 py-1.5 rounded-xl bg-[#15803D] text-white text-[12px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-55"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Approve</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={leaveDecisionBusyId === lr.id}
+                              onClick={async () => {
+                                setLeaveDecisionBusyId(lr.id);
+                                await decideApproval(lr.approvalId as string, "Rejected");
+                                setLeaveDecisionBusyId(null);
+                              }}
+                              className="px-3 py-1.5 rounded-xl bg-white border border-red-200 text-[#C62828] text-[12px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-55"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                              <span>Reject</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
             {/* Mobile Date-Wise Cards */}
             <div className="md:hidden space-y-4">
               {adminDateGroups.length === 0 ? (
@@ -1485,6 +1487,11 @@ export default function AttendancePage() {
                         {group.lateCount > 0 && (
                           <span className="px-2 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E]">
                             {group.lateCount} Late
+                          </span>
+                        )}
+                        {group.onLeaveCount > 0 && (
+                          <span className="px-2 py-0.5 rounded-full bg-[#E0F2FE] text-[#0369A1]">
+                            {group.onLeaveCount} On Leave
                           </span>
                         )}
                         {group.absentCount > 0 && (
@@ -1534,7 +1541,11 @@ export default function AttendancePage() {
                         </div>
                         {entry.status === "Absent" ? (
                           <div className="pt-2 border-t border-[#F1ECE1] text-[12px] text-[#5B6474]">
-                            No check-in recorded for this date.
+                            No sign-in attendance recorded for this date.
+                          </div>
+                        ) : entry.status === "On Leave" ? (
+                          <div className="pt-2 border-t border-[#F1ECE1] text-[12px] text-[#0369A1] font-medium">
+                            Approved Leave{entry.overrideReason ? ` · ${entry.overrideReason}` : ""}
                           </div>
                         ) : (
                           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-[#F1ECE1] text-[12px]">
@@ -1559,9 +1570,8 @@ export default function AttendancePage() {
                             <div>
                               <div className="text-[#5B6474]">Geo &amp; GPS</div>
                               <div
-                                className={`font-semibold ${
-                                  entry.geoVerified ? "text-[#15803D]" : "text-[#5B6474]"
-                                }`}
+                                className={`font-semibold ${entry.geoVerified ? "text-[#15803D]" : "text-[#5B6474]"
+                                  }`}
                               >
                                 {entry.geoVerified ? "Verified" : "Off-site"}
                                 {entry.distanceMeters !== null && entry.distanceMeters !== undefined
@@ -1644,6 +1654,9 @@ export default function AttendancePage() {
                                   {group.lateCount > 0 && (
                                     <span className="text-[#92400E]">· {group.lateCount} Late</span>
                                   )}
+                                  {group.onLeaveCount > 0 && (
+                                    <span className="text-[#0369A1]">· {group.onLeaveCount} On Leave</span>
+                                  )}
                                   <span className="text-[#C62828]">· {group.absentCount} Absent</span>
                                 </div>
                               </div>
@@ -1696,7 +1709,7 @@ export default function AttendancePage() {
                               <td className="notranslate py-3 px-4 text-[#5B6474]">
                                 <div className="inline-flex flex-wrap items-center gap-1.5">
                                   <span>{entry.checkOutTime}</span>
-                                  {entry.punchCount <= 1 && entry.status !== "Absent" && (
+                                  {entry.punchCount <= 1 && entry.status !== "Absent" && entry.status !== "On Leave" && (
                                     <CheckOutReasonBadge punch={entry} />
                                   )}
                                 </div>
@@ -1707,7 +1720,11 @@ export default function AttendancePage() {
                               <td className="py-3 px-4 font-semibold">
                                 {entry.status === "Absent" ? (
                                   <span className="text-[12px] font-normal text-[#5B6474]">
-                                    No check-in recorded
+                                    No sign-in recorded
+                                  </span>
+                                ) : entry.status === "On Leave" ? (
+                                  <span className="text-[12px] font-medium text-[#0369A1]">
+                                    Approved Leave{entry.overrideReason ? ` · ${entry.overrideReason}` : ""}
                                   </span>
                                 ) : (
                                   <>
@@ -1749,8 +1766,6 @@ export default function AttendancePage() {
               </div>
             </div>
           </div>
-        ) : isAdmin ? (
-          <div className="max-w-lg">{myAttendanceCard}</div>
         ) : (
           /* MANAGER VIEW: My Attendance + Staff Today */
           <>
@@ -1779,7 +1794,7 @@ export default function AttendancePage() {
                 <div className="md:hidden space-y-2.5">
                   {managerTodayLogs.length === 0 ? (
                     <div className="rounded-xl border border-[#F1ECE1] bg-[#FAF7F2]/60 p-4 text-center text-[12.5px] text-[#5B6474]">
-                      No staff check-ins recorded today yet.
+                      No staff sign-ins recorded today yet.
                     </div>
                   ) : (
                     managerTodayLogs.map((s) => (
@@ -1845,7 +1860,7 @@ export default function AttendancePage() {
                       {managerTodayLogs.length === 0 ? (
                         <tr>
                           <td colSpan={5} className="py-6 text-center text-[13px] text-[#5B6474]">
-                            No staff check-ins recorded today yet.
+                            No staff sign-ins recorded today yet.
                           </td>
                         </tr>
                       ) : (
@@ -1942,6 +1957,161 @@ export default function AttendancePage() {
                 </div>
               </a>
             </div>
+
+            {/* LEAVE APPLICATION SECTION (Subject to Admin Approval) */}
+            <section
+              id="leave-application"
+              className="bg-white rounded-2xl border border-[#EFE4CC] p-5 space-y-4 shadow-2xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Calendar className="w-4 h-4 text-[#C9971C]" />
+                  <div>
+                    <h2 style={{ color: "#0B2A5B", fontSize: "16.5px", fontWeight: 700 }}>
+                      Leave Application
+                    </h2>
+                    <p className="text-[12px] text-[#5B6474]">
+                      Select your leave date and add an optional note. Requests require Admin approval and reflect automatically in your attendance report once approved.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                <form onSubmit={handleSubmitLeaveApplication} className="lg:col-span-5 space-y-3">
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label
+                        htmlFor="leave-date-input"
+                        className="text-[12px] font-bold text-[#0B2A5B]"
+                      >
+                        Leave Date *
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMultiDayLeave((v) => !v);
+                          if (!leaveEndDate || leaveEndDate < leaveDate) {
+                            setLeaveEndDate(leaveDate);
+                          }
+                        }}
+                        className="text-[11.5px] font-bold text-[#C9971C] hover:underline cursor-pointer"
+                      >
+                        {showMultiDayLeave ? "Single day only" : "+ Multiple days"}
+                      </button>
+                    </div>
+                    <input
+                      id="leave-date-input"
+                      type="date"
+                      required
+                      value={leaveDate}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setLeaveDate(next);
+                        if (!showMultiDayLeave || leaveEndDate < next) {
+                          setLeaveEndDate(next);
+                        }
+                      }}
+                      className="w-full h-10 rounded-xl border border-[#E5D9BF] bg-[#FAF7F2] px-3 text-[13px] font-semibold text-[#0B2A5B] focus:outline-none focus:ring-2 focus:ring-[#E2B544]"
+                    />
+                  </div>
+
+                  {showMultiDayLeave && (
+                    <div>
+                      <label
+                        htmlFor="leave-end-date-input"
+                        className="block text-[12px] font-bold text-[#0B2A5B] mb-1"
+                      >
+                        To Date *
+                      </label>
+                      <input
+                        id="leave-end-date-input"
+                        type="date"
+                        required
+                        min={leaveDate}
+                        value={leaveEndDate}
+                        onChange={(e) => setLeaveEndDate(e.target.value)}
+                        className="w-full h-10 rounded-xl border border-[#E5D9BF] bg-[#FAF7F2] px-3 text-[13px] font-semibold text-[#0B2A5B] focus:outline-none focus:ring-2 focus:ring-[#E2B544]"
+                      />
+                    </div>
+                  )}
+
+                  <div>
+                    <label
+                      htmlFor="leave-reason-input"
+                      className="block text-[12px] font-bold text-[#0B2A5B] mb-1"
+                    >
+                      Note / Reason (Optional)
+                    </label>
+                    <textarea
+                      id="leave-reason-input"
+                      rows={2}
+                      value={leaveReason}
+                      onChange={(e) => setLeaveReason(e.target.value)}
+                      placeholder="Write a brief note or reason for leave (optional)..."
+                      className="w-full rounded-xl border border-[#E5D9BF] bg-[#FAF7F2] px-3 py-2 text-[13px] text-[#14213D] focus:outline-none focus:ring-2 focus:ring-[#E2B544]"
+                    />
+                  </div>
+
+                  {leaveFeedback && (
+                    <div
+                      className={`rounded-xl border px-3 py-2 text-[12px] font-semibold ${leaveFeedback.ok
+                          ? "bg-[#ECFDF5] border-[#BBF7D0] text-[#15803D]"
+                          : "bg-red-50 border-red-200 text-[#C62828]"
+                        }`}
+                    >
+                      {leaveFeedback.text}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={leaveSubmitting || !leaveDate}
+                    className="w-full h-10 rounded-xl bg-[#0B2A5B] hover:bg-[#071D44] text-white text-[13px] font-bold cursor-pointer disabled:opacity-60"
+                  >
+                    {leaveSubmitting ? "Submitting..." : "Submit Leave Application"}
+                  </button>
+                </form>
+
+                <div className="lg:col-span-7 space-y-2.5">
+                  <div className="text-[12.5px] font-bold text-[#0B2A5B]">
+                    My Leave Requests ({myLeaveRequests.length})
+                  </div>
+                  {myLeaveRequests.length === 0 ? (
+                    <div className="rounded-xl border border-[#F1ECE1] bg-[#FAF7F2]/60 p-6 text-center text-[12.5px] text-[#5B6474]">
+                      No leave applications submitted yet.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-[#F1ECE1] rounded-xl border border-[#F1ECE1] bg-[#FAF7F2]/40">
+                      {myLeaveRequests.slice(0, 8).map((lr) => {
+                        const dateText =
+                          lr.endDateISO && lr.endDateISO !== lr.leaveDateISO
+                            ? `${formatShortDate(lr.leaveDateISO)} – ${formatShortDate(lr.endDateISO)}`
+                            : formatShortDate(lr.leaveDateISO);
+                        return (
+                          <div key={lr.id} className="p-3 space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="notranslate font-bold text-[#0B2A5B] text-[13px]">
+                                {dateText}
+                              </span>
+                              <StatusBadge status={lr.status} />
+                            </div>
+                            {lr.reason && (
+                              <div className="text-[12px] text-[#5B6474]">{lr.reason}</div>
+                            )}
+                            {lr.adminNote && (
+                              <div className="text-[11.5px] font-medium text-[#0B2A5B]">
+                                Admin note: {lr.adminNote}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </section>
 
             {/* MANAGER'S OWN DETAILED ATTENDANCE HISTORY (Strictly Own Records) */}
             <section
@@ -2043,68 +2213,6 @@ export default function AttendancePage() {
           </div>,
           document.body
         )}
-
-      {geoDialog && typeof document !== "undefined" && createPortal(
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="geofence-dialog-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-        >
-          <div className="w-full max-w-md rounded-2xl bg-white border border-[#EFE4CC] p-6 shadow-2xl space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-xl bg-red-50 border border-red-200 flex items-center justify-center shrink-0">
-                  <AlertTriangle className="w-5 h-5 text-[#C62828]" />
-                </div>
-                <div>
-                  <h2 id="geofence-dialog-title" className="text-[17px] font-bold text-[#0B2A5B]">
-                    {geoDialog.title}
-                  </h2>
-                  <p className="text-[12px] text-[#C62828] font-semibold">
-                    Geo-fence limit: {radiusMeters} m around centre
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setGeoDialog(null)}
-                aria-label="Close dialog"
-                className="p-1.5 rounded-lg text-[#5B6474] hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-4 py-3 text-[13.5px] text-[#7F1D1D] space-y-1.5">
-              <p className="font-medium leading-relaxed">{geoDialog.message}</p>
-              {geoDialog.detail && <p className="text-[12px] font-bold">{geoDialog.detail}</p>}
-            </div>
-
-            <div className="flex flex-col sm:flex-row gap-2.5 sm:justify-end pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setGeoDialog(null);
-                  handleRefreshGps();
-                }}
-                className="px-4 py-2.5 rounded-xl border border-[#E2B544] bg-[#FAF5EB] text-[#0B2A5B] text-[13.5px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[#F4EAD2]"
-              >
-                <RefreshCw className="w-4 h-4" />
-                <span>Retry GPS</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setGeoDialog(null)}
-                className="px-4 py-2.5 rounded-xl bg-[#0B2A5B] text-white text-[13.5px] font-bold cursor-pointer hover:bg-[#071D44]"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
-      )}
     </PageShell>
   );
 }

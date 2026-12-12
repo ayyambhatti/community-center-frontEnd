@@ -224,7 +224,7 @@ export interface StaffAttendanceRecord {
   checkInTime: string;
   checkOutTime: string;
   geoVerified: boolean;
-  status: "Present" | "Late" | "Absent";
+  status: "Present" | "Late" | "Absent" | "On Leave";
   presentDays?: number;
   lateDays?: number;
   absentDays?: number;
@@ -244,9 +244,26 @@ export interface StaffAttendanceLogEntry {
   distanceMeters?: number | null;
   latitude?: number | null;
   longitude?: number | null;
-  status: "Present" | "Late" | "Absent";
+  status: "Present" | "Late" | "Absent" | "On Leave";
   approvalStatus?: "Approved" | "Pending" | "Rejected";
   overrideReason?: string;
+  createdAt?: string;
+}
+
+export interface StaffLeaveRequestRecord {
+  id: string;
+  staffId: string;
+  userId: string;
+  name: string;
+  roleTitle: string;
+  leaveDateISO: string;
+  endDateISO?: string;
+  reason?: string;
+  status: "Pending" | "Approved" | "Rejected";
+  approvalId?: string;
+  decidedBy?: string;
+  decidedAt?: string;
+  adminNote?: string;
   createdAt?: string;
 }
 
@@ -264,7 +281,8 @@ export interface ApprovalItem {
   | "Hall Block"
   | "Record Payment"
   | "Customer Edit"
-  | "Attendance Override";
+  | "Attendance Override"
+  | "Leave Application";
   title: string;
   detail: string;
   amountLabel: string;

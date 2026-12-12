@@ -148,9 +148,20 @@ export default function AttendanceHistorySection({
       }
       return Array.from(uniqueSet).sort((a, b) => b.localeCompare(a));
     }
-    const cappedEnd = toDate && toDate > todayISO ? todayISO : toDate || todayISO;
+    const rawEnd = toDate || todayISO;
+    const cappedEnd = rawEnd > todayISO ? todayISO : rawEnd;
     const start = fromDate || cappedEnd;
-    return enumerateDatesDesc(start, cappedEnd, 93);
+    const dateSet = new Set(start <= cappedEnd ? enumerateDatesDesc(start, cappedEnd, 93) : []);
+    for (const l of allLogs) {
+      if (
+        matchesRosterPerson(l, person) &&
+        l.dateISO >= start &&
+        l.dateISO <= (preset === "month" ? `${todayISO.slice(0, 7)}-31` : rawEnd)
+      ) {
+        dateSet.add(l.dateISO);
+      }
+    }
+    return Array.from(dateSet).sort((a, b) => b.localeCompare(a));
   }, [preset, fromDate, toDate, todayISO, allLogs, person]);
 
   const dailyRows = useMemo<DailyAttendanceEntry[]>(() => {
@@ -168,6 +179,7 @@ export default function AttendanceHistorySection({
   const summary = useMemo(() => {
     let present = 0;
     let late = 0;
+    let onLeave = 0;
     let absent = 0;
     let totalMinutes = 0;
     let hasDuration = false;
@@ -176,6 +188,7 @@ export default function AttendanceHistorySection({
     for (const r of dailyRows) {
       if (r.status === "Present") present += 1;
       else if (r.status === "Late") late += 1;
+      else if (r.status === "On Leave") onLeave += 1;
       else absent += 1;
 
       if (r.workedMinutes !== null) {
@@ -188,6 +201,7 @@ export default function AttendanceHistorySection({
     return {
       present,
       late,
+      onLeave,
       absent,
       totalHoursLabel: hasDuration ? formatWorkedDuration(totalMinutes, hasOngoing) : "0m",
     };
@@ -254,7 +268,6 @@ export default function AttendanceHistorySection({
             <input
               type="date"
               value={fromDate}
-              max={todayISO}
               onChange={(e) => {
                 setPreset("custom");
                 setFromDate(e.target.value);
@@ -266,7 +279,6 @@ export default function AttendanceHistorySection({
             <input
               type="date"
               value={toDate}
-              max={todayISO}
               onChange={(e) => {
                 setPreset("custom");
                 setToDate(e.target.value);
@@ -279,7 +291,7 @@ export default function AttendanceHistorySection({
       </div>
 
       {/* Period Summary Stats */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
         <div className="rounded-xl border border-[#EFE4CC] bg-white p-3">
           <div className="text-[11px] font-semibold text-[#5B6474]">Days Present</div>
           <div className="text-[20px] font-extrabold text-[#15803D] mt-0.5">{summary.present}</div>
@@ -289,13 +301,17 @@ export default function AttendanceHistorySection({
           <div className="text-[20px] font-extrabold text-[#8A6510] mt-0.5">{summary.late}</div>
         </div>
         <div className="rounded-xl border border-[#EFE4CC] bg-white p-3">
+          <div className="text-[11px] font-semibold text-[#5B6474]">On Leave</div>
+          <div className="text-[20px] font-extrabold text-[#0369A1] mt-0.5">{summary.onLeave}</div>
+        </div>
+        <div className="rounded-xl border border-[#EFE4CC] bg-white p-3">
           <div className="text-[11px] font-semibold text-[#5B6474]">Absent</div>
           <div className="text-[20px] font-extrabold text-[#C62828] mt-0.5">{summary.absent}</div>
         </div>
-        <div className="rounded-xl border border-[#EFE4CC] bg-[#FAF5EB]/70 p-3">
+        <div className="col-span-2 sm:col-span-1 rounded-xl border border-[#EFE4CC] bg-[#FAF5EB]/70 p-3">
           <div className="text-[11px] font-semibold text-[#5B6474] inline-flex items-center gap-1">
             <Clock className="w-3 h-3 text-[#C9971C]" />
-            <span>Total Hours Worked</span>
+            <span>Total Hours</span>
           </div>
           <div className="notranslate text-[20px] font-extrabold text-[#0B2A5B] mt-0.5">
             {summary.totalHoursLabel}

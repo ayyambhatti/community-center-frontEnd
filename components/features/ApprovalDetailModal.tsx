@@ -25,6 +25,7 @@ import type {
   MaintenanceTicket,
   PaymentRecord,
   StaffAttendanceLogEntry,
+  StaffLeaveRequestRecord,
   StoredPhoto,
   SystemUser,
 } from "@/lib/mock/dashboard";
@@ -47,6 +48,7 @@ interface ApprovalDetailModalProps {
   applicants: ApplicantRecord[];
   users: SystemUser[];
   staffAttendanceLogs: StaffAttendanceLogEntry[];
+  staffLeaveRequests?: StaffLeaveRequestRecord[];
 }
 
 function DetailRow({ label, value }: { label: string; value?: React.ReactNode }) {
@@ -73,6 +75,7 @@ export default function ApprovalDetailModal({
   applicants,
   users,
   staffAttendanceLogs,
+  staffLeaveRequests = [],
 }: ApprovalDetailModalProps) {
   const [ticketPhotos, setTicketPhotos] = useState<StoredPhoto[]>([]);
   const [loadingPhotos, setLoadingPhotos] = useState(false);
@@ -144,6 +147,11 @@ export default function ApprovalDetailModal({
   const linkedAttendance =
     item && item.type === "Attendance Override"
       ? staffAttendanceLogs.find((l) => l.id === refNo)
+      : undefined;
+
+  const linkedLeave =
+    item && item.type === "Leave Application"
+      ? staffLeaveRequests.find((l) => l.id === refNo || l.approvalId === item.id)
       : undefined;
 
   const linkedApplicant =
@@ -757,6 +765,42 @@ export default function ApprovalDetailModal({
                 />
                 <DetailRow label="Attendance Status" value={linkedAttendance.status} />
               </div>
+            </div>
+          )}
+
+          {/* 7b. Leave Application */}
+          {item.type === "Leave Application" && (
+            <div className="space-y-3">
+              <div className="flex items-center gap-2 text-[13px] font-extrabold text-[#0B2A5B] uppercase tracking-wide">
+                <Calendar className="w-4 h-4 text-[#C9971C]" />
+                <span>Leave Application Details</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <DetailRow
+                  label="Staff Member"
+                  value={
+                    linkedLeave
+                      ? `${linkedLeave.name} (${linkedLeave.roleTitle})`
+                      : item.requester
+                  }
+                />
+                <DetailRow
+                  label="Leave Date(s)"
+                  value={
+                    linkedLeave
+                      ? linkedLeave.endDateISO && linkedLeave.endDateISO !== linkedLeave.leaveDateISO
+                        ? `${formatShortDate(linkedLeave.leaveDateISO)} – ${formatShortDate(linkedLeave.endDateISO)}`
+                        : formatShortDate(linkedLeave.leaveDateISO)
+                      : item.detail
+                  }
+                />
+                <DetailRow label="Duration" value={item.amountLabel} />
+                <DetailRow label="Status" value={linkedLeave?.status || item.status} />
+              </div>
+              <DetailRow
+                label="Staff Note / Reason"
+                value={linkedLeave?.reason || "No extra note written"}
+              />
             </div>
           )}
 
