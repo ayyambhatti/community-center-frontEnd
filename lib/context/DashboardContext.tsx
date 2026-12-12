@@ -227,7 +227,6 @@ interface DashboardContextType {
   removeUser: (targetUserId: string) => void;
   updateSystemSettings: (updates: Partial<SystemSettingsState>) => Promise<boolean>;
   resetSystemSettings: () => Promise<boolean>;
-  resetTestData: () => Promise<{ ok: boolean; error?: string; totalDeleted?: number }>;
   refreshSessions: () => Promise<void>;
   pingSessionLocation: (targetId: string) => Promise<SessionLocationPingResult>;
   applyLeave: (input: {
@@ -2136,54 +2135,6 @@ export function DashboardProvider({
     }
   }, [appendLog]);
 
-  const resetTestData = useCallback(async (): Promise<{
-    ok: boolean;
-    error?: string;
-    totalDeleted?: number;
-  }> => {
-    setWriteError(null);
-    try {
-      const res = await fetch("/api/settings/reset-test-data", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ confirm: "CLEAR_TEST_DATA" }),
-      });
-      const payload = await res.json().catch(() => null);
-      if (!res.ok) {
-        const message = payload?.message || `Could not clear test data (HTTP ${res.status}).`;
-        setWriteError(message);
-        return { ok: false, error: message };
-      }
-
-      setActionItems([]);
-      setBookings([]);
-      setApplicants([]);
-      setPayments([]);
-      setExpenses([]);
-      setRefunds([]);
-      setTickets([]);
-      setStaffAttendance([]);
-      setStaffAttendanceLogs([]);
-      setApprovals([]);
-      setLastCompleted(null);
-      setLiveAlertBanner(null);
-      seenNotifIdsRef.current = new Set();
-      notificationsStore.set([]);
-      auditLogsStore.set([]);
-      myAttendanceStore.set(INITIAL_MY_ATTENDANCE);
-      await refreshBootstrap();
-
-      return {
-        ok: true,
-        totalDeleted: Number(payload?.totalDeleted ?? 0),
-      };
-    } catch {
-      const message = "Network error clearing test data. Please try again.";
-      setWriteError(message);
-      return { ok: false, error: message };
-    }
-  }, [refreshBootstrap]);
-
   const refreshSessions = useCallback(async () => {
     if (role !== "admin") return;
     try {
@@ -2432,7 +2383,6 @@ export function DashboardProvider({
         removeUser,
         updateSystemSettings,
         resetSystemSettings,
-        resetTestData,
         refreshSessions,
         pingSessionLocation,
         applyLeave,

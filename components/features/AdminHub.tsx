@@ -64,27 +64,18 @@ const ROLE_BADGE_STYLES: Record<SystemUser["role"], string> = {
 
 function SettingsEditor({
   systemSettings,
-  isAdmin,
   onSave,
   onReset,
-  onClearTestData,
 }: {
   systemSettings: SystemSettingsState;
-  isAdmin: boolean;
   onSave: (next: Partial<SystemSettingsState>) => Promise<boolean>;
   onReset: () => Promise<unknown> | void;
-  onClearTestData: () => Promise<{ ok: boolean; error?: string; totalDeleted?: number }>;
 }) {
   const [draft, setDraftState] = useState<SystemSettingsState>(systemSettings);
   const [isDirty, setIsDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [showClearModal, setShowClearModal] = useState(false);
-  const [clearConfirmInput, setClearConfirmInput] = useState("");
-  const [clearingTestData, setClearingTestData] = useState(false);
-  const [clearResultMsg, setClearResultMsg] = useState<string | null>(null);
-  const [clearErrorMsg, setClearErrorMsg] = useState<string | null>(null);
   const [deviceGps, setDeviceGps] = useState<{
     status: "idle" | "checking" | "ready" | "error";
     lat: number | null;
@@ -636,120 +627,6 @@ function SettingsEditor({
           <span>{saving ? "Saving..." : "Save Settings"}</span>
         </button>
       </div>
-
-      {isAdmin && (
-        <section className="bg-white rounded-2xl border border-red-200 p-5 sm:p-6 space-y-3">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 text-red-700">
-                <ShieldAlert className="w-4 h-4 shrink-0" />
-                <h2 className="text-[15.5px] font-bold">Clear Test Data</h2>
-              </div>
-              <p className="text-[12.5px] text-[#5B6474] max-w-2xl">
-                Permanently deletes all bookings, customers, payments, expenses, deposit refunds,
-                maintenance tickets, inspections, attendance logs, approvals, alerts, and audit logs.
-                Existing user accounts, role permissions, hall checklist items, and system settings are kept.
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setClearConfirmInput("");
-                setClearErrorMsg(null);
-                setShowClearModal(true);
-              }}
-              style={{ minHeight: "40px" }}
-              className="px-4 py-2 rounded-xl bg-red-600 text-white text-[13px] font-bold inline-flex items-center gap-1.5 hover:bg-red-700 cursor-pointer shrink-0"
-            >
-              <Trash2 className="w-4 h-4" />
-              <span>Clear Test Data</span>
-            </button>
-          </div>
-
-          {clearResultMsg && (
-            <div className="rounded-xl bg-[#ECFDF5] border border-[#BBF7D0] px-3.5 py-2.5 text-[12.5px] font-semibold text-[#15803D]">
-              {clearResultMsg}
-            </div>
-          )}
-          {clearErrorMsg && (
-            <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-[12.5px] font-semibold text-red-700">
-              {clearErrorMsg}
-            </div>
-          )}
-
-          {showClearModal &&
-            typeof document !== "undefined" &&
-            createPortal(
-              <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
-                <div className="w-full max-w-md bg-white rounded-2xl border border-[#EFE4CC] shadow-2xl p-5 sm:p-6 space-y-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-2 text-red-700">
-                      <ShieldAlert className="w-5 h-5 shrink-0" />
-                      <h3 className="text-[16px] font-bold">Confirm Clear All Test Data</h3>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => !clearingTestData && setShowClearModal(false)}
-                      className="text-[#5B6474] hover:text-[#0B2A5B] cursor-pointer"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <p className="text-[13px] text-[#5B6474] leading-relaxed">
-                    This will permanently delete all operational records across the live database
-                    while keeping your Admin &amp; staff logins and system settings intact. Type{" "}
-                    <span className="font-mono font-bold text-[#0B2A5B]">CLEAR</span> below to confirm.
-                  </p>
-
-                  <input
-                    type="text"
-                    value={clearConfirmInput}
-                    onChange={(e) => setClearConfirmInput(e.target.value)}
-                    placeholder="Type CLEAR to confirm"
-                    autoFocus
-                    className="w-full h-10 rounded-xl border border-[#E5D9BF] bg-[#FAF7F2] px-3 text-[13.5px] font-semibold text-[#0B2A5B] focus:outline-none focus:ring-2 focus:ring-red-400"
-                  />
-
-                  <div className="flex items-center justify-end gap-2 pt-1">
-                    <button
-                      type="button"
-                      disabled={clearingTestData}
-                      onClick={() => setShowClearModal(false)}
-                      className="px-4 py-2 rounded-xl border border-[#EFE4CC] bg-white text-[13px] font-semibold text-[#5B6474] hover:text-[#0B2A5B] cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      disabled={clearConfirmInput.trim() !== "CLEAR" || clearingTestData}
-                      onClick={async () => {
-                        setClearingTestData(true);
-                        setClearErrorMsg(null);
-                        setClearResultMsg(null);
-                        const result = await onClearTestData();
-                        setClearingTestData(false);
-                        setShowClearModal(false);
-                        if (result.ok) {
-                          setClearResultMsg(
-                            `Cleared ${result.totalDeleted ?? 0} test record(s). User accounts and system settings were kept.`
-                          );
-                        } else {
-                          setClearErrorMsg(result.error || "Failed to clear test data.");
-                        }
-                      }}
-                      className="px-4 py-2 rounded-xl bg-red-600 text-white text-[13px] font-bold hover:bg-red-700 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
-                    >
-                      {clearingTestData ? "Clearing..." : "Confirm & Clear"}
-                    </button>
-                  </div>
-                </div>
-              </div>,
-              document.body
-            )}
-        </section>
-      )}
     </form>
   );
 }
@@ -791,7 +668,6 @@ export default function AdminHub({
     systemSettings,
     updateSystemSettings,
     resetSystemSettings,
-    resetTestData,
     updateRolePermission,
   } = useDashboard();
 
@@ -995,13 +871,11 @@ export default function AdminHub({
           <SettingsEditor
             key={settingsVersion}
             systemSettings={systemSettings}
-            isAdmin={role === "admin"}
             onSave={(next) => updateSystemSettings(next)}
             onReset={async () => {
               await resetSystemSettings();
               setSettingsVersion((v) => v + 1);
             }}
-            onClearTestData={resetTestData}
           />
         )}
 
